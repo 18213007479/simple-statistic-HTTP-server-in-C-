@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>关于 · MiniHttpd</title>
+<link rel="stylesheet" href="/style.css"></head>
+<body><div class="wrap">
+<section class="card">
+<h2>实现要点</h2>
+<ol>
+  <li>TCP 监听：Winsock2 / POSIX socket 双平台，端口与根目录可由命令行或配置文件指定。</li>
+  <li>请求解析：手写请求行与请求头解析，支持 GET、HEAD，畸形请求回 400。</li>
+  <li>静态响应：按扩展名设置 Content-Type，按文件实际大小设置 Content-Length。</li>
+  <li>目录浏览：无默认首页时生成链接列表页，目录优先排序。</li>
+  <li>错误页：404 / 403 / 400 / 405 / 500 均带状态码与 HTML 说明。</li>
+  <li>路径安全：URL 解码后逐段拒绝 ".."，再做规范化前缀校验，防符号链接逃逸。</li>
+  <li>并发：每连接一个线程，Keep-Alive 复用，空闲 10 秒回收。</li>
+  <li>日志：时间 | 客户端 IP | 方法与路径 | 状态码 | 字节数，追加写入 access.log。</li>
+</ol>
+<p><a href="/">← 返回首页</a></p>
+</section>
+</div></body></html>

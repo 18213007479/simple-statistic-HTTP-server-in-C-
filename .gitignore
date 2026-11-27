@@ -1,0 +1,15 @@
+# 编译产物
+*.exe
+*.o
+*.obj
+
+# 运行时生成
+access.log
+tests/access.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini

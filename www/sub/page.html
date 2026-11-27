@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>子目录页面</title>
+<link rel="stylesheet" href="/style.css"></head>
+<body><div class="wrap">
+<section class="card">
+<h2>sub/ 子目录</h2>
+<p>这个页面位于子目录，用来验证两件事：</p>
+<ul>
+  <li>请求 <a href="/sub/">/sub/</a> 时，因为没有 index.html，应返回目录浏览列表；</li>
+  <li>请求 <a href="/sub/page.html">/sub/page.html</a> 时，路径拼接与 MIME 判定仍正确。</li>
+</ul>
+<p><a href="/">← 返回首页</a></p>
+</section>
+</div></body></html>

@@ -1,0 +1,11 @@
+MiniHttpd/1.0 - text/plain MIME test
+=====================================
+This file is served with Content-Type: text/plain; charset=utf-8
+and an accurate Content-Length header.
+
+中文测试：锄禾日当午，汗滴禾下土。（UTF-8 编码）
+第二行 / 第三行 / 用于检查换行与字节数是否与文件一致。
+
+验收提示：
+  curl -I http://127.0.0.1:8080/note.txt   查看响应头（HEAD 请求）
+  curl    http://127.0.0.1:8080/note.txt   查看正文
