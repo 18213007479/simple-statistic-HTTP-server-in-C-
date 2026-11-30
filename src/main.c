@@ -119,7 +119,7 @@ static int handle_request(Conn *c, HttpRequest *req, long *bytes)
     }
 
     /* ---- 5. 普通文件：求长度 → 发头 → 发正文 ---- */
-    fp = fopen(full, "rb");                  /* ★ "rb"：二进制模式，见教程第 2 章 */
+    fp = fopen(full, "rb");                  /* ★ "rb"：二进制模式，见教程第 13 章 */
     if (!fp) {
         n = http_send_error(c->sock, 403, "Forbidden",
                             "文件存在但无读取权限", head_only, NULL);
