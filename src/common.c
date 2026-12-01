@@ -24,7 +24,7 @@ typedef struct {
     void     *arg;
 } ThreadCtx;
 
-static THREAD_CALL thread_thunk(void *p)
+static unsigned __stdcall thread_thunk(void *p)
 {
     ThreadCtx *ctx = (ThreadCtx *)p;
     thread_fn  fn  = ctx->fn;

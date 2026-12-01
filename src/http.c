@@ -244,7 +244,7 @@ const char *mime_of(const char *path)
  *   \r\n                          ← 这个空行绝对不能少
  *   <html>...
  */
-int http_send_head(socket_t s, int code, const char *reason,
+int http_send_head(SOCKET s, int code, const char *reason,
                    const char *ctype, long length, const char *extra)
 {
     char date[64];
@@ -312,7 +312,7 @@ void url_encode(const char *in, char *out, size_t outsz)
     out[o] = '\0';
 }
 
-int http_send_error(socket_t s, int code, const char *reason,
+int http_send_error(SOCKET s, int code, const char *reason,
                     const char *detail, int head_only, const char *extra)
 {
     char esc[1024];
@@ -343,13 +343,13 @@ int http_send_error(socket_t s, int code, const char *reason,
     return n;      /* 返回正文字节数，调用方拿去写日志 */
 }
 
-int http_send_body(socket_t s, const char *body, size_t len, int head_only)
+int http_send_body(SOCKET s, const char *body, size_t len, int head_only)
 {
     if (head_only) return 0;       /* HEAD：头已经发了，正文跳过 */
     return net_send_all(s, body, len);
 }
 
-int http_send_file(socket_t s, FILE *fp, long length, int head_only)
+int http_send_file(SOCKET s, FILE *fp, long length, int head_only)
 {
     char buf[8192];
     long left = length;

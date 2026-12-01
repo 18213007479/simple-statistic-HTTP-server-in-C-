@@ -25,8 +25,8 @@
 #define CONN_TIMEOUT_SEC  10      /* 单个连接读超时：防止客户端连上不发数据 */
 
 static ServerConfig g_cfg;
-static volatile int g_running     = 1;
-static socket_t     g_listen_sock  = BAD_SOCKET;
+static volatile int g_running      = 1;
+static SOCKET       g_listen_sock  = INVALID_SOCKET;
 
 /* ---------------------------------------------------------------------------
  * Ctrl+C 处理
@@ -38,7 +38,7 @@ static BOOL WINAPI console_handler(DWORD type)
 {
     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
         g_running = 0;
-        if (g_listen_sock != BAD_SOCKET) net_close(g_listen_sock);
+        if (g_listen_sock != INVALID_SOCKET) net_close(g_listen_sock);
         return TRUE;
     }
     return FALSE;
@@ -224,7 +224,7 @@ int main(int argc, char **argv)
     char root_in[1024];
     char log_path[1024];
     int  i;
-    socket_t srv;
+    SOCKET srv;
 
     snprintf(root_in,  sizeof(root_in),  "./www");
     snprintf(log_path, sizeof(log_path), "access.log");
@@ -266,7 +266,7 @@ int main(int argc, char **argv)
     if (logger_init(log_path) != 0) { net_cleanup(); return 1; }
 
     srv = net_listen((unsigned short)port, 128);   /* backlog 128，够 100 并发 */
-    if (srv == BAD_SOCKET) { logger_close(); net_cleanup(); return 1; }
+    if (srv == INVALID_SOCKET) { logger_close(); net_cleanup(); return 1; }
     g_listen_sock = srv;
 
     printf("==========================================================\n");
@@ -298,7 +298,7 @@ int main(int argc, char **argv)
     }
 
     printf("\n正在关闭服务器...\n");
-    if (g_listen_sock != BAD_SOCKET) net_close(g_listen_sock);
+    if (g_listen_sock != INVALID_SOCKET) net_close(g_listen_sock);
     logger_close();
     net_cleanup();
     return 0;

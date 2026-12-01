@@ -32,18 +32,18 @@ void net_cleanup(void)
     if (g_wsa_ok) { WSACleanup(); g_wsa_ok = 0; }
 }
 
-socket_t net_listen(unsigned short port, int backlog)
+SOCKET net_listen(unsigned short port, int backlog)
 {
-    socket_t srv;
+    SOCKET srv;
     struct sockaddr_in addr;
     int on = 1;
 
     /* AF_INET=IPv4，SOCK_STREAM=TCP，IPPROTO_TCP=协议号。
      * 失败返回 INVALID_SOCKET（在 Windows 上等于 (SOCKET)(~0)，不是 -1）。 */
     srv = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    if (srv == BAD_SOCKET) {
+    if (srv == INVALID_SOCKET) {
         fprintf(stderr, "[net] socket() 失败（错误码 %d）\n", WSAGetLastError());
-        return BAD_SOCKET;
+        return INVALID_SOCKET;
     }
 
     /* ★ 坑 1：服务器被 Ctrl+C 停掉后，端口会进入 TIME_WAIT（约 2 分钟）。
@@ -61,8 +61,8 @@ socket_t net_listen(unsigned short port, int backlog)
     if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
         fprintf(stderr, "[net] bind(%u) 失败（错误码 %d）：端口可能已被占用\n",
                 (unsigned)port, WSAGetLastError());
-        net_close(srv);
-        return BAD_SOCKET;
+        closesocket(srv);
+        return INVALID_SOCKET;
     }
 
     /* backlog 是「已完成三次握手、等待 accept 的连接队列」上限。
@@ -70,19 +70,19 @@ socket_t net_listen(unsigned short port, int backlog)
      * 这里由调用方传 128。 */
     if (listen(srv, backlog) < 0) {
         fprintf(stderr, "[net] listen() 失败（错误码 %d）\n", WSAGetLastError());
-        net_close(srv);
-        return BAD_SOCKET;
+        closesocket(srv);
+        return INVALID_SOCKET;
     }
     return srv;
 }
 
-int net_accept(socket_t srv, Conn *out)
+int net_accept(SOCKET srv, Conn *out)
 {
     struct sockaddr_in peer;
     int len = (int)sizeof(peer);
-    socket_t cli = accept(srv, (struct sockaddr *)&peer, &len);
+    SOCKET cli = accept(srv, (struct sockaddr *)&peer, &len);
 
-    if (cli == BAD_SOCKET) return -1;
+    if (cli == INVALID_SOCKET) return -1;
 
     out->sock  = cli;
     out->ip[0] = '\0';
@@ -93,7 +93,7 @@ int net_accept(socket_t srv, Conn *out)
     return 0;
 }
 
-int net_set_timeout(socket_t s, int seconds)
+int net_set_timeout(SOCKET s, int seconds)
 {
     /* ★ Windows 的 SO_RCVTIMEO 要的是 DWORD 毫秒数，
      * 而 Linux 要的是 struct timeval。这是两个平台差异最大的一处。
@@ -102,13 +102,13 @@ int net_set_timeout(socket_t s, int seconds)
     return setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
 }
 
-int net_recv(socket_t s, void *buf, size_t n)
+int net_recv(SOCKET s, void *buf, size_t n)
 {
     /* 第三个参数是 int，所以不能直接传 size_t（64 位下会截断） */
     return (int)recv(s, (char *)buf, (int)n, 0);
 }
 
-int net_send_all(socket_t s, const void *buf, size_t n)
+int net_send_all(SOCKET s, const void *buf, size_t n)
 {
     const char *p    = (const char *)buf;
     size_t      left = n;
@@ -128,7 +128,7 @@ int net_send_all(socket_t s, const void *buf, size_t n)
     return 0;
 }
 
-void net_close(socket_t s)
+void net_close(SOCKET s)
 {
-    if (s != BAD_SOCKET) sock_close(s);
+    if (s != INVALID_SOCKET) closesocket(s);
 }

@@ -46,19 +46,19 @@ const char *mime_of(const char *path);
 /* ---- 响应构造 ---- */
 /* 发响应头。length 是正文的字节数（HEAD 请求也要填真实长度）。
  * extra 可以塞额外头（如 "Allow: GET, HEAD\r\n"），没有就传 NULL。 */
-int http_send_head(socket_t s, int code, const char *reason,
+int http_send_head(SOCKET s, int code, const char *reason,
                    const char *ctype, long length, const char *extra);
 
 /* 发一个完整的错误页（头 + HTML 正文）。返回正文长度，失败返回 -1。
  * 返回值用来填日志里的「字节数」字段。 */
-int http_send_error(socket_t s, int code, const char *reason,
+int http_send_error(SOCKET s, int code, const char *reason,
                     const char *detail, int head_only, const char *extra);
 
 /* 发正文；head_only=1 时什么都不发（HEAD 语义） */
-int http_send_body(socket_t s, const char *body, size_t len, int head_only);
+int http_send_body(SOCKET s, const char *body, size_t len, int head_only);
 
 /* 从已打开的文件发正文，按 8192 字节分块 */
-int http_send_file(socket_t s, FILE *fp, long length, int head_only);
+int http_send_file(SOCKET s, FILE *fp, long length, int head_only);
 
 /* ---- 目录页要用的小工具 ---- */
 /* HTML 转义：文件名里如果有 < > & " 必须转义，否则会破坏页面甚至造成 XSS */

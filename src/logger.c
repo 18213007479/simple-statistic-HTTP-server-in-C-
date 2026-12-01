@@ -18,9 +18,9 @@
  */
 #include "logger.h"
 
-static FILE   *g_log   = NULL;
-static mutex_t g_mutex;
-static int     g_ready = 0;      /* 初始化成功才允许写 */
+static FILE            *g_log   = NULL;
+static CRITICAL_SECTION g_mutex;
+static int              g_ready = 0;      /* 初始化成功才允许写 */
 
 int logger_init(const char *path)
 {
@@ -30,7 +30,7 @@ int logger_init(const char *path)
         fprintf(stderr, "[log] 无法打开日志文件 %s\n", path);
         return -1;
     }
-    mutex_init(&g_mutex);
+    InitializeCriticalSection(&g_mutex);
     g_ready = 1;
 
     /* 打一行分隔，方便区分每次启动 */
@@ -46,11 +46,11 @@ int logger_init(const char *path)
 void logger_close(void)
 {
     if (!g_ready) return;
-    mutex_lock(&g_mutex);
+    EnterCriticalSection(&g_mutex);
     if (g_log) { fflush(g_log); fclose(g_log); g_log = NULL; }
     g_ready = 0;
-    mutex_unlock(&g_mutex);
-    mutex_destroy(&g_mutex);
+    LeaveCriticalSection(&g_mutex);
+    DeleteCriticalSection(&g_mutex);
 }
 
 void logger_access(const char *ip, const char *method, const char *path,
@@ -64,11 +64,11 @@ void logger_access(const char *ip, const char *method, const char *path,
      * time_now 内部用 localtime_s（线程安全版本），本身不需要加锁。 */
     time_now(now, sizeof(now));
 
-    mutex_lock(&g_mutex);
+    EnterCriticalSection(&g_mutex);
     if (g_log) {
         fprintf(g_log, "%s | %s | %s %s | %d | %ld\n",
                 now, ip, method, path, status, bytes);
         fflush(g_log);
     }
-    mutex_unlock(&g_mutex);
+    LeaveCriticalSection(&g_mutex);
 }

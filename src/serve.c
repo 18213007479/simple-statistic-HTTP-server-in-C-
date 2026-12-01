@@ -48,9 +48,9 @@ static void fmt_time(time_t t, char *buf, size_t n)
 
 int serve_init_root(const char *root_in, ServerConfig *cfg)
 {
-    StatBuf st;
+    struct _stat st;
     if (canonicalize(root_in, cfg->root, sizeof(cfg->root)) != 0) return -1;
-    if (DO_STAT(cfg->root, &st) != 0 || !IS_DIR(st)) return -1;
+    if (_stat(cfg->root, &st) != 0 || !IS_DIR(st)) return -1;
     return 0;
 }
 
@@ -101,7 +101,7 @@ int serve_resolve(const ServerConfig *cfg, const char *url_path,
     char       absroot[2048], absfull[2048];
     char       seg[256];
     const char *s;
-    StatBuf    st;
+    struct _stat st;
     size_t     used;
 
     if (check_segments(url_path) != 0) return 403;
@@ -142,16 +142,15 @@ int serve_resolve(const ServerConfig *cfg, const char *url_path,
             return 403;
     }
 
-    if (DO_STAT(full, &st) != 0) return 404;     /* 不存在 */
+    if (_stat(full, &st) != 0) return 404;     /* 不存在 */
 
     if (IS_DIR(st)) {
         /* 是目录：优先找默认首页 index.html */
         char idx[2048];
-        StatBuf ist;
+        struct _stat ist;
         if (cfg->index_file[0] &&
-            (size_t)snprintf(idx, sizeof(idx), "%s%c%s", full, PATH_SEP,
-                             cfg->index_file) < sizeof(idx) &&
-            DO_STAT(idx, &ist) == 0 && IS_REG(ist)) {
+            (size_t)snprintf(idx, sizeof(idx), "%s\\%s", full, cfg->index_file) < sizeof(idx) &&
+            _stat(idx, &ist) == 0 && IS_REG(ist)) {
             FILE *fp = fopen(idx, "rb");
             if (!fp) return 403;
             fclose(fp);
@@ -218,7 +217,7 @@ static int scan_dir(const char *full, DirEnt *ents, int cap)
     if (h == -1) return 0;
 
     do {
-        StatBuf st;
+        struct _stat st;
         char    child[2048];
 
         /* 头两个永远是 "." 和 ".."，必须跳过 */
@@ -229,8 +228,8 @@ static int scan_dir(const char *full, DirEnt *ents, int cap)
         ents[n].is_dir = (f.attrib & _A_SUBDIR) != 0;
         ents[n].size   = (long)f.size;
 
-        snprintf(child, sizeof(child), "%s%c%s", full, PATH_SEP, f.name);
-        if (DO_STAT(child, &st) == 0)
+        snprintf(child, sizeof(child), "%s\\%s", full, f.name);
+        if (_stat(child, &st) == 0)
             fmt_time(st.st_mtime, ents[n].mtime, sizeof(ents[n].mtime));
         else
             snprintf(ents[n].mtime, sizeof(ents[n].mtime), "-");
