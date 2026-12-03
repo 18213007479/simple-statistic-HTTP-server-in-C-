@@ -106,7 +106,8 @@ python tests\test_server.py
 │   └── main.c               入口：参数解析、监听循环、每连接一线程、请求分发
 ├── www/                     示例站点（html/css/js/png/jpg/txt + 子目录）
 ├── docs/
-│   └── TUTORIAL.md          逐行讲解教程（约 12.6 万字符，3451 行）
+│   ├── TUTORIAL.md          逐行讲解教程
+│   └── API_REFERENCE.md     外部 API 清单：归属库、作用、用法、易错点
 ├── tests/
 │   └── test_server.py       24 项自动验收脚本
 ├── build.bat                一键编译
@@ -189,6 +190,11 @@ main() 主循环 ──CreateThread──► client_worker()     每连接一线
   每个英文名（函数 / 结构体 / 字段 / 宏）都给中文对照，每个文件有「名字对照表」；
   含真实实测输出（预处理 81→75837 行、`U`/`T` 符号、9 条穿越样本状态码、100 并发）、
   附录 A 英文名总表、附录 B 结构体字段速查、附录 D 真实报错对照表。
+
+- **[docs/API_REFERENCE.md](docs/API_REFERENCE.md)** —— 外部 API 参考
+  回答「调用了哪些函数、它们属于哪个库、怎么用」。按 **WS2_32 / KERNEL32 / UCRT**
+  三层归类（附 `objdump -p` 导入表实证），共 29 个平台函数逐个给原型、参数、返回值、
+  易错点与项目内调用位置；另含「为什么只有 `-lws2_32`」「为什么库要写最后」两个答辩问答。
 
 ---
 
