@@ -107,7 +107,10 @@ python tests\test_server.py
 ├── www/                     示例站点（html/css/js/png/jpg/txt + 子目录）
 ├── docs/
 │   ├── TUTORIAL.md          逐行讲解教程
-│   └── API_REFERENCE.md     外部 API 清单：归属库、作用、用法、易错点
+│   ├── API_REFERENCE.md     外部 API 清单：归属库、作用、用法、易错点
+│   └── THREADS.md           线程与并发入门：从本项目的 accept 循环讲起
+├── labs/
+│   └── threads/             4 个线程实验（串行/并发、竞态、加锁、死锁）
 ├── tests/
 │   └── test_server.py       24 项自动验收脚本
 ├── build.bat                一键编译
@@ -195,6 +198,12 @@ main() 主循环 ──CreateThread──► client_worker()     每连接一线
   回答「调用了哪些函数、它们属于哪个库、怎么用」。按 **WS2_32 / KERNEL32 / UCRT**
   三层归类（附 `objdump -p` 导入表实证），共 29 个平台函数逐个给原型、参数、返回值、
   易错点与项目内调用位置；另含「为什么只有 `-lws2_32`」「为什么库要写最后」两个答辩问答。
+
+- **[docs/THREADS.md](docs/THREADS.md)** —— 线程与并发入门
+  从本项目 `main.c` 的 accept 循环讲起，不要求操作系统课基础。
+  含进程/线程内存模型、并发与并行的区别、竞态条件、锁与原子操作、死锁，
+  全部配 `labs/threads/` 里四个实验的真实测量数据（如 IO 型 32 线程加速 31.8 倍、
+  竞态导致计数丢失 57%–77%、临界区开销 16 倍）。
 
 ---
 
