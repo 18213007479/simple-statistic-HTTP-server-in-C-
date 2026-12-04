@@ -1,30 +1,19 @@
 /*
- * logger.c —— 访问日志实现
+ * logger.c —— 访问日志实现（成员 C 负责）
  * ===========================================================================
- * 这个文件很短，但它是全项目唯一「多个线程同时写同一份资源」的地方，
- * 所以有三个必须讲清楚的点：
- *
- *   1) 为什么用 "a" 而不是 "w"
- *      "w" 每次打开都会把文件清空。日志必须追加。
- *
- *   2) 为什么写一行要加锁
- *      fprintf 内部虽然有自己的锁，但「一次请求 = 一行」的原子性靠它保证不了；
- *      两个线程交错写会出现半行数据。所以整行包在临界区里。
- *
- *   3) 为什么写完立刻 fflush
- *      数据先写进 FILE 的内存缓冲区，攒够才落盘。不 fflush 的话，
- *      你在另一个窗口 type access.log 看到的可能是几分钟前的内容，
- *      调试时会误判「日志没生效」。加上 fflush 保证这一行立刻可见。
+ * 关键设计点：
+ *   1) fopen(..., "a")：追加模式打开，重启服务器不会覆盖历史记录
+ *   2) CRITICAL_SECTION 互斥锁：确保多个线程同时写日志时整行原子写入、不串行
+ *   3) fflush(g_log)：每次写完立刻刷盘，查看 access.log 立即可见
  */
 #include "logger.h"
 
 static FILE            *g_log   = NULL;
 static CRITICAL_SECTION g_mutex;
-static int              g_ready = 0;      /* 初始化成功才允许写 */
+static int              g_ready = 0;
 
 int logger_init(const char *path)
 {
-    /* "a" = 追加写，不存在则创建；不会清空已有内容 */
     g_log = fopen(path, "a");
     if (!g_log) {
         fprintf(stderr, "[log] 无法打开日志文件 %s\n", path);
@@ -33,7 +22,6 @@ int logger_init(const char *path)
     InitializeCriticalSection(&g_mutex);
     g_ready = 1;
 
-    /* 打一行分隔，方便区分每次启动 */
     {
         char now[64];
         time_now(now, sizeof(now));
@@ -47,7 +35,11 @@ void logger_close(void)
 {
     if (!g_ready) return;
     EnterCriticalSection(&g_mutex);
-    if (g_log) { fflush(g_log); fclose(g_log); g_log = NULL; }
+    if (g_log) {
+        fflush(g_log);
+        fclose(g_log);
+        g_log = NULL;
+    }
     g_ready = 0;
     LeaveCriticalSection(&g_mutex);
     DeleteCriticalSection(&g_mutex);
@@ -60,8 +52,7 @@ void logger_access(const char *ip, const char *method, const char *path,
 
     if (!g_ready) return;
 
-    /* 先算时间再进临界区：临界区越短，线程争用越少。
-     * time_now 内部用 localtime_s（线程安全版本），本身不需要加锁。 */
+    /* 先在锁外格式化当前时间，缩短持锁时间 */
     time_now(now, sizeof(now));
 
     EnterCriticalSection(&g_mutex);

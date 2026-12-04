@@ -154,6 +154,12 @@ def t_dir():
     code, h, body, _ = get("/img/")
     check("(4) 目录 /img/ 列出图片", code == 200 and b"photo.jpg" in body,
           "code=%d" % code)
+    code, _, body, _ = get("/sub")
+    check("(4) 无尾斜杠目录 /sub 返回目录页",
+          code == 200 and b"page.html" in body, "code=%d" % code)
+
+    _, _, home, _ = get("/")
+    check("(3) 首页不含失效 /stats 链接", b"/stats" not in home, "已清理无效链接")
 
 
 def t_errors():
@@ -170,6 +176,10 @@ def t_errors():
     code, _, _, _ = raw_request(b"GET /\r\n\r\n")
     check("(5) 字段不全的请求行返回 400", code == 400, "code=%d" % code)
 
+    code, _, _, _ = raw_request(
+        b"GET / HTTP/1.1\r\nHost: x\r\nContent-Length: 12abc\r\n\r\n")
+    check("(5) 非法 Content-Length 返回 400", code == 400, "code=%d" % code)
+
 
 def t_traversal():
     """9 条路径穿越样本，来自 OWASP / CWE-22 常见变体。"""
@@ -183,6 +193,9 @@ def t_traversal():
         ("/sub/../../etc/passwd", "子目录逃逸"),
         ("/....//outside_demo.txt", "双点混淆"),
         ("/a.txt%00.jpg", "NUL 截断"),
+        ("/sub%2f..%2f..%2fetc/passwd", "编码斜杠绕过"),
+        ("/note.txt.", "段尾点绕过"),
+        ("/note.txt%20", "段尾空格绕过"),
     ]
     bad = []
     for path, desc in samples:
@@ -190,7 +203,7 @@ def t_traversal():
             ("GET %s HTTP/1.1\r\nHost: x\r\n\r\n" % path).encode("latin-1"))
         if code not in (400, 403, 404):
             bad.append("%s -> %d" % (path, code))
-    check("(6) 9 条路径穿越样本全部被拦", not bad,
+    check("(6) %d 条路径穿越样本全部被拦" % len(samples), not bad,
           "拦截成功" if not bad else "漏网: " + "; ".join(bad))
 
 

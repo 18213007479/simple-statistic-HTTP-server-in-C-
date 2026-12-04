@@ -1,69 +1,62 @@
 /*
- * http.h —— HTTP 协议层接口（对应题库第 (2)(3)(5) 条）
+ * http.h —— HTTP/1.1 协议层接口（成员 B 负责，对应题库第 (2)(3)(5) 条）
  * ===========================================================================
- * 这一层负责「把字节翻译成请求」和「把数据包装成响应」，不碰磁盘、不碰线程。
- *
- * 分界很清晰：
- *   进来：一段原始字节（char* + 长度）  →  http_parse()  →  HttpRequest 结构体
- *   出去：HttpRequest 决定状态码和内容  →  http_send_*()  →  字节流
- *
- * 这样做的好处是 http.c 可以脱离网络单独测试（喂一段字符串就行）。
+ * 这一层只做协议翻译：
+ *   收进来：原始 HTTP 请求字节 -> http_parse() -> HttpRequest 结构体
+ *   发出去：状态码/响应头/正文 -> http_send_*() -> 写入套接字
+ * 本文件不碰磁盘文件，也不创建线程。
  */
 #ifndef HTTP_H
 #define HTTP_H
 #include "common.h"
 #include "net.h"
 
-/* 三个上限，防止恶意超长请求把栈撑爆。
- * 缓冲区大小一律用「宏 + sizeof」的方式引用，改一处即可。 */
-#define HTTP_MAX_TARGET  2048        /* 请求目标(路径)最长 */
-#define HTTP_MAX_QUERY   1024        /* ? 后面的查询串最长 */
-#define HTTP_MAX_RAW     (16 * 1024) /* 整个请求头的上限 */
+/* 缓冲上限：防止超长请求撑爆栈空间 */
+#define HTTP_MAX_TARGET  2048        /* 请求路径最长字节数 */
+#define HTTP_MAX_QUERY   1024        /* ? 后面的查询串最长字节数 */
+#define HTTP_MAX_RAW     (16 * 1024) /* 整个请求头上限 16 KB */
 
-/* 解析结果：一个请求解析完就长这样 */
+/* 解析完成后的 HTTP 请求结构体 */
 typedef struct {
-    char method[16];                 /* "GET" / "HEAD" */
-    char target[HTTP_MAX_TARGET];    /* 原始请求目标，含 ?query，日志要用原文 */
-    char version[16];                /* "HTTP/1.1" */
-    char path[HTTP_MAX_TARGET];      /* ★ 已 URL 解码、已去掉 ?query 的路径 */
-    char query[HTTP_MAX_QUERY];      /* ? 后面的部分 */
-    char host[256];                  /* Host 头 */
-    char connection[32];             /* Connection 头 */
-    long content_length;             /* Content-Length 头（GET 通常没有） */
-    int  header_count;               /* 解析到几个头，用于限制上限 */
+    char method[16];                 /* 请求方法：如 "GET"、"HEAD" */
+    char target[HTTP_MAX_TARGET];    /* 原始请求目标（含 ?query），日志用原文 */
+    char version[16];                /* 协议版本：如 "HTTP/1.1" */
+    char path[HTTP_MAX_TARGET];      /* 已去掉 ?query 且已 URL 解码的路径 */
+    char query[HTTP_MAX_QUERY];      /* ? 后面的参数部分 */
+    char host[256];                  /* Host 请求头 */
+    char connection[32];             /* Connection 请求头 */
+    long content_length;             /* Content-Length 头（没有时为 0） */
+    int  header_count;               /* 解析到的请求头数量 */
 } HttpRequest;
 
-/* 解析一段原始请求。返回 0 成功，-1 表示畸形请求（调用方应回 400）。 */
+/* 解析完整请求头（必须包含末尾空行 \r\n\r\n）。成功返回 0，畸形返回 -1。 */
 int http_parse(const char *raw, size_t len, HttpRequest *r);
 
-/* URL 解码：把 %2e%2e 还原成 ..，把 %20 还原成空格。
- * 返回 0 成功；-1 表示非法转义（如单独一个 %）或出现 %00。 */
+/* URL 解码：把 %20 还原为空格、%2e 还原为 '.'。
+ * 若遇到残缺 % 转义或危险的 %00 空字节，返回 -1。 */
 int url_decode(const char *src, char *dst, size_t dstsz);
 
-/* 按扩展名查 Content-Type，查不到返回 application/octet-stream */
+/* 根据文件名后缀查 MIME 类型，未收录则返回 application/octet-stream */
 const char *mime_of(const char *path);
 
-/* ---- 响应构造 ---- */
-/* 发响应头。length 是正文的字节数（HEAD 请求也要填真实长度）。
- * extra 可以塞额外头（如 "Allow: GET, HEAD\r\n"），没有就传 NULL。 */
+/* 发送 HTTP 响应头（extra 可传额外头如 "Allow: GET, HEAD\r\n"，无则传 NULL）。
+ * 成功返回 0，失败返回 -1。 */
 int http_send_head(SOCKET s, int code, const char *reason,
                    const char *ctype, long length, const char *extra);
 
-/* 发一个完整的错误页（头 + HTML 正文）。返回正文长度，失败返回 -1。
- * 返回值用来填日志里的「字节数」字段。 */
+/* 发送带状态码的 HTML 错误页。head_only=1 时只发响应头不发正文。
+ * 成功返回实际发送的正文字节数（用于写日志），失败返回 -1。 */
 int http_send_error(SOCKET s, int code, const char *reason,
                     const char *detail, int head_only, const char *extra);
 
-/* 发正文；head_only=1 时什么都不发（HEAD 语义） */
+/* 发送内存正文；head_only=1 时跳过正文（HEAD 语义） */
 int http_send_body(SOCKET s, const char *body, size_t len, int head_only);
 
-/* 从已打开的文件发正文，按 8192 字节分块 */
+/* 分块发送已打开的文件正文（每次最多 8192 字节）；head_only=1 时跳过 */
 int http_send_file(SOCKET s, FILE *fp, long length, int head_only);
 
-/* ---- 目录页要用的小工具 ---- */
-/* HTML 转义：文件名里如果有 < > & " 必须转义，否则会破坏页面甚至造成 XSS */
+/* 目录浏览页用的编码/转义工具 */
 void html_escape(const char *in, char *out, size_t outsz);
-/* URL 编码：中文文件名、空格、# 等字符放进 href 前必须编码 */
 void url_encode(const char *in, char *out, size_t outsz);
 
 #endif /* HTTP_H */

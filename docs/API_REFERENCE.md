@@ -58,7 +58,7 @@ DLL Name: WS2_32.dll
 | 归属 | 函数个数 | 本项目用在哪 |
 |---|---|---|
 | WS2_32（Winsock 2） | **14** | 全部集中在 `net.c` |
-| KERNEL32（同步 + 控制台） | **7** | `logger.c`（锁）、`common.c`（关句柄）、`main.c`（控制台） |
+| KERNEL32（同步 + 控制台） | **8** | `logger.c`（锁）、`common.c`（关句柄）、`main.c`（控制台 + 原子计数） |
 | UCRT（C 运行时） | 约 **40** | 六个文件都有 |
 
 一个值得注意的事实：**14 个网络 API 全部关在 `net.c` 一个文件里**，
@@ -155,7 +155,7 @@ SOCKET socket(int af, int type, int protocol);
 | 参数 2 | `SOCK_STREAM` = 流式（即 TCP，可靠、有序、面向连接） |
 | 参数 3 | `IPPROTO_TCP` = 6；写 `0` 也可以，系统按前两个参数推断 |
 | 返回 | 成功返回套接字句柄；失败返回 `INVALID_SOCKET` |
-| **本项目** | `net.c:43` |
+| **本项目** | `net.c:37` |
 
 **这一行只是「建了一个空端点」**，还没有任何地址绑定，也没有开始监听。
 括号里的三个参数像是「声明我要用哪种协议」，真正的动作在 `bind`。
@@ -185,11 +185,11 @@ int setsockopt(SOCKET s, int level, int optname,
 | 参数 3 | 具体选项 |
 | 参数 4 | **值的地址**（不是值本身），TypeScript 里叫「传引用」 |
 | 参数 5 | 值的字节数 |
-| **本项目** | `net.c:53`（`SO_REUSEADDR`）、`net.c:102`（`SO_RCVTIMEO`） |
+| **本项目** | `net.c:44`（`SO_REUSEADDR`）、`net.c:88,90`（`SO_RCVTIMEO` / `SO_SNDTIMEO`） |
 
-本项目用了两个选项，各有明确目的：
+本项目用了三个选项，各有明确目的：
 
-**① `SO_REUSEADDR`（`net.c:53`）—— 调试刚需**
+**① `SO_REUSEADDR`（`net.c:44`）—— 调试刚需**
 
 服务器被 Ctrl+C 停掉后，端口会进入 `TIME_WAIT` 状态（约 2 分钟）。这段时间内重新 `bind`
 同一端口会失败（`WSAEADDRINUSE`）。设了这个选项就允许复用，改代码→重编译→重启不用等两分钟。
@@ -202,14 +202,15 @@ setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
 注意第 4 个参数的类型：**Windows 上是 `const char *`，Linux 上是 `void *`**。
 这是两个平台函数签名不同的地方之一，跨平台代码要转换。
 
-**② `SO_RCVTIMEO`（`net.c:102`）—— 防线程被占死**
+**② `SO_RCVTIMEO` / `SO_SNDTIMEO`（`net.c:88,90`）—— 防线程被占死**
 
-如果客户端连上之后一个字节都不发，`recv` 会永久阻塞，那个线程就再也回不来了。
+如果客户端连上之后一个字节都不发，或者收半天不读，`recv`/`send` 会永久阻塞，那个线程就再也回不来了。
 压测时几十个这样的连接就能把服务器拖死。
 
 ```c
 DWORD ms = (DWORD)seconds * 1000;
 setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
+setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&ms, sizeof(ms));
 ```
 
 **这里参数类型又和 Linux 不同**：Windows 要一个 `DWORD` 毫秒数，Linux 要 `struct timeval`。
@@ -226,7 +227,7 @@ int bind(SOCKET s, const struct sockaddr *name, int namelen);
 | 参数 2 | 通用地址结构 `sockaddr*`，实际传 `sockaddr_in*` 再强制转换 |
 | 参数 3 | 结构的字节数 |
 | 返回 | 0 成功，`SOCKET_ERROR`（-1）失败 |
-| **本项目** | `net.c:61` |
+| **本项目** | `net.c:52` |
 
 **为什么参数 2 要强制转换**：`bind` 设计成通用接口，能接 IPv4、IPv6、Unix 域套接字等
 不同地址结构。C 没有继承和多态，只能用一个「通用指针 + 长度」来表达，靠调用方转换。
@@ -247,7 +248,7 @@ int listen(SOCKET s, int backlog);
 | 项 | 说明 |
 |---|---|
 | 参数 2 | `backlog`：已完成三次握手、等待 `accept` 的连接队列上限 |
-| **本项目** | `net.c:71`，传 **128** |
+| **本项目** | `net.c:60`，传 **128** |
 
 **`backlog` 不是「最大并发数」**——这是最容易被误解的参数。它是**等待队列长度**；
 真正的并发数由线程数（或事件循环）决定。但队列太小会直接拒绝连接：
@@ -266,7 +267,7 @@ SOCKET accept(SOCKET s, struct sockaddr *addr, int *addrlen);
 | 返回 | **一个全新的套接字**，专门用于和这个客户端通信 |
 | 参数 2/3 | 「值-结果」参数：进去时告诉函数缓冲区多大，出来时改成实际写了多少 |
 | 行为 | **阻塞**，队列空就一直等 |
-| **本项目** | `net.c:83` |
+| **本项目** | `net.c:72` |
 
 **关键理解：`accept` 返回的是新套接字，原来的监听套接字继续监听。**
 一个服务器能同时服务多个客户端，靠的就是这个机制——每个连接一个独立的套接字。
@@ -293,7 +294,7 @@ int recv(SOCKET s, char *buf, int len, int flags);
 | 参数 3 | 最多收多少字节。类型是 `int`，所以传 `size_t` 要显式转换（64 位下会截断警告） |
 | 参数 4 | 标志位，不用就写 0（`MSG_PEEK` 表示「只看不取」） |
 | 返回 | 实际收到的字节数；0 = 对端正常关闭；`SOCKET_ERROR`(-1) = 出错 |
-| **本项目** | `net.c:108` |
+| **本项目** | `net.c:98` |
 
 **返回值必须是 `int` 不是 `char`**：`char` 范围 -128~127，收到 200 字节会变成负数，
 被误判成「对端关闭」。这是很隐蔽的一类 bug。
@@ -311,7 +312,7 @@ int send(SOCKET s, const char *buf, int len, int flags);
 | 项 | 说明 |
 |---|---|
 | 返回 | **这次实际发出去多少字节**，可能小于请求的 `len` |
-| **本项目** | `net.c:123`，在 `net_send_all` 的循环里 |
+| **本项目** | `net.c:109`，在 `net_send_all` 的循环里 |
 
 **这是网络编程第二大坑**：`send` 不保证一次发完。发一个 56 KB 的 PNG，可能只发出去 8 KB。
 如果只调一次就当完成，客户端会一直等剩余数据——表现为「图片显示一半」「浏览器转圈」。
@@ -340,7 +341,7 @@ int closesocket(SOCKET s);
 | 项 | 说明 |
 |---|---|
 | 作用 | 释放套接字，向对端发 FIN |
-| **本项目** | `net.c:64, 73`（失败回滚）、`net.c:133`（`net_close` 里） |
+| **本项目** | `net.c:55, 62`（失败回滚）、`net.c:119`（`net_close` 里） |
 
 **不能写成 `close`**：`close` 在 `<io.h>` 里关的是**文件描述符**，两者不是一回事。
 Windows 把文件句柄和套接字句柄分成两套体系，混用会得到 `WSAENOTSOCK`。
@@ -357,7 +358,7 @@ u_long  htonl(u_long hostlong);     /* l = long，32 位，用于地址 */
 | 项 | 说明 |
 |---|---|
 | 作用 | 把整数从「主机字节序」转成「网络字节序」（大端） |
-| **本项目** | `htons` 在 `net.c:59`（端口）；`htonl` 在 `net.c:58`（`INADDR_ANY`） |
+| **本项目** | `htons` 在 `net.c:50`（端口）；`htonl` 在 `net.c:49`（`INADDR_ANY`） |
 
 **x86 是小端，网络协议要求大端。** 不转会发生什么，有一个具体的数字：
 
@@ -382,7 +383,7 @@ const char *inet_ntop(int af, const void *src, char *dst, socklen_t size);
 | 参数 2 | 指向 4 字节（IPv4）地址的指针，即 `&peer.sin_addr` |
 | 参数 3/4 | 输出缓冲区 + 它的容量 |
 | 返回 | 成功返回 `dst`；失败返回 `NULL` |
-| **本项目** | `net.c:91`，把客户端 IP 转成 `"127.0.0.1"` 存进 `Conn.ip`，供日志使用 |
+| **本项目** | `net.c:79`，把客户端 IP 转成 `"127.0.0.1"` 存进 `Conn.ip`，供日志使用 |
 
 **为什么不用 `inet_ntoa`**（老教程里常见）：它返回一个**静态缓冲区**的指针。
 多线程同时调用时，第二个线程会把第一个线程的结果覆盖掉——日志里的 IP 会莫名变成
@@ -419,7 +420,7 @@ uintptr_t _beginthreadex(void *security, unsigned stack_size,
 | 参数 3 | 线程入口，签名固定为 `unsigned __stdcall f(void *)` |
 | 参数 5 | 0 = 立即运行；`CREATE_SUSPENDED` = 挂起 |
 | 返回 | 句柄；**失败返回 0**（不是 -1，和多数 Windows API 不同） |
-| **本项目** | `common.c:47`，包在 `thread_spawn()` 里 |
+| **本项目** | `common.c:23`，包在 `thread_spawn()` 里 |
 
 **为什么不用 `CreateThread`**：`CreateThread` 不初始化 C 运行库的「每线程数据」
 （`errno`、`strtok` 的内部状态等）。如果线程里调 `printf` / `fopen` / `malloc`，
@@ -428,23 +429,7 @@ uintptr_t _beginthreadex(void *security, unsigned stack_size,
 `_beginthreadex` 内部会先分配一份 CRT 线程数据，再调 `CreateThread`，
 线程结束时自动清理。**只要线程里会碰 CRT 函数，就必须用它。**
 
-**签名对不上的问题**：`_beginthreadex` 要求入口是 `unsigned __stdcall f(void *)`，
-但业务代码更希望写 `void f(void *)`。所以本项目加了一个跳板函数：
-
-```c
-static unsigned __stdcall thread_thunk(void *p)   /* 系统要的形状 */
-{
-    ThreadCtx *ctx = (ThreadCtx *)p;
-    thread_fn  fn  = ctx->fn;
-    void      *arg = ctx->arg;
-    free(ctx);        /* 参数已经取出来，立刻释放 */
-    fn(arg);          /* 真正的业务函数，void (*)(void *) */
-    return 0;
-}
-```
-
-参数用 `malloc` 在堆上传递，因为线程可能在创建它的函数返回之后才真正开始跑，
-栈上的局部变量那时已经失效。
+**本项目直接让工作线程函数采用标准签名**：在 `common.h:48` 定义了 `typedef unsigned (__stdcall *ThreadFunc)(void *arg);`，`main.c:169` 的 `client_worker` 直接返回 `unsigned __stdcall` 并 `return 0`，不再需要额外的跳板函数和二次 `malloc`。参数 `Conn *c` 用 `malloc` 在堆上传递，由工作线程结束时自己 `free(c)`。
 
 #### `CloseHandle` — 关闭句柄
 
@@ -455,7 +440,7 @@ BOOL CloseHandle(HANDLE hObject);
 | 项 | 说明 |
 |---|---|
 | 作用 | 释放句柄引用。**不会终止线程** |
-| **本项目** | `common.c:52` |
+| **本项目** | `common.c:25` |
 
 **这一行最容易误解**：`CloseHandle(线程句柄)` 不是「杀掉线程」，而是「我不要这个句柄了」。
 效果是线程跑完后系统自动回收它的资源，主线程不用 `WaitForSingleObject` 等它——
@@ -477,7 +462,7 @@ VOID DeleteCriticalSection(LPCRITICAL_SECTION lpcs);       /* 销毁 */
 |---|---|
 | 作用 | 保证同一时刻只有一个线程进入被保护的代码段 |
 | 变量类型 | `CRITICAL_SECTION`（结构体，**不是指针**，传它的地址） |
-| **本项目** | `logger.c:33`（init）、`logger.c:49/67`（lock）、`logger.c:52/73`（unlock）、`logger.c:53`（delete） |
+| **本项目** | `logger.c:22`（init）、`logger.c:37,58`（lock）、`logger.c:44,64`（unlock）、`logger.c:45`（delete） |
 
 **为什么日志要加锁**：`fprintf` 内部虽然有自己的锁，但保证不了「一次请求 = 完整一行」。
 两个线程同时写，输出会交错成半行：
@@ -511,7 +496,7 @@ BOOL SetConsoleOutputCP(UINT wCodePageID);
 |---|---|
 | 作用 | 改控制台输出用的字符编码 |
 | 参数 | `CP_UTF8` = 65001 |
-| **本项目** | `main.c:256` |
+| **本项目** | `main.c:241` |
 
 **为什么需要**：源码是 UTF-8，`printf("正在启动...")` 输出的是 UTF-8 字节，
 但中文 Windows 的控制台默认代码页是 936（GBK）。不切换就会看到乱码。
@@ -528,7 +513,7 @@ BOOL SetConsoleCtrlHandler(PHANDLER_ROUTINE handler, BOOL add);
 |---|---|
 | 参数 1 | 回调函数，签名 `BOOL WINAPI f(DWORD type)` |
 | 参数 2 | `TRUE` = 添加，`FALSE` = 移除 |
-| **本项目** | `main.c:257` |
+| **本项目** | `main.c:242` |
 
 **为什么需要它**：主线程阻塞在 `accept()` 上。默认情况下 Ctrl+C 会直接杀掉进程，
 连接线程来不及收尾，日志缓冲区里的内容会丢。
@@ -566,16 +551,15 @@ static BOOL WINAPI console_handler(DWORD type)
 
 | 函数 | 作用 | 本项目位置 | 注意 |
 |---|---|---|---|
-| `fopen` | 打开文件 | `serve.c:167`（试读）、`main.c:122`（发文件）、`logger.c:28` | **必须用 `"rb"`**，见下 |
+| `fopen` | 打开文件 | `serve.c:179,191`（试读）、`main.c:107`（发文件）、`logger.c:17` | **必须用 `"rb"`**，见下 |
 | `fclose` | 关闭 | 同上 | 与 `fopen` 配对 |
-| `fread` | 读二进制块 | `http.c:360` | 返回「项数」不是字节数 |
-| `fseek` / `ftell` | 定位 / 求长度 | `main.c:131` | 求文件大小的标准手法 |
-| `rewind` | 回到开头 | `main.c:138` | 求完长度必须回到 0，否则发出去的是空内容 |
-| `fflush` | 强制落盘 | `logger.c:41,50,71` | 不刷新则日志延迟可见 |
+| `fread` | 读二进制块 | `http.c:352` | 返回「字节/项数」 |
+| `fseek` / `ftell` | 定位 / 求长度 | `main.c:114` | 求文件大小的标准手法 |
+| `rewind` | 回到开头 | `main.c:121` | 求完长度必须回到 0，否则发出去的是空内容 |
+| `fflush` | 强制落盘 | `logger.c:29,39,62` | 不刷新则日志延迟可见 |
 | `fprintf` | 格式化写 | `logger.c` 多处 | 错误信息写 `stderr` |
 | `printf` | 格式化到屏幕 | `main.c` 多处 | 启动横幅 |
-| `snprintf` | 格式化到缓冲区（带长度） | 全项目 26 处 | **返回「本来想写多少」，可用于检测截断** |
-| `vsnprintf` | 同上，接受 `va_list` | `serve.c:190` | 可变参数转发用 |
+| `snprintf` | 格式化到缓冲区（带长度） | 全项目多处 | **返回「本来想写多少」，可用于检测截断** |
 
 **`"rb"` 里 `b` 的必要性（本项目实测）**：同一个 3698 字节的 JPG，
 用 `"r"` 只能读出 **65 字节**。原因是 Windows 的 CRT 在文本模式下把 `0x1A`（Ctrl+Z）
@@ -606,27 +590,26 @@ static BOOL WINAPI console_handler(DWORD type)
 
 | 函数 | 作用 | 本项目位置 |
 |---|---|---|
-| `malloc` | 分配（不清零） | `common.c:40`（线程参数）、`http.c`、`serve.c:256`（目录页） |
-| `calloc` | 分配 + 清零 | `serve.c:246`（`DirEnt` 数组） |
-| `free` | 释放 | 11 处，与分配配对 |
-| `memcpy` | 块复制 | `http.c`（拷贝请求原文） |
-| `memset` | 块填充 | `net.c:56`（`sockaddr_in` 清零）、`http.c` |
-| `qsort` | 排序 | `serve.c:240`（目录项排序） |
+| `malloc` | 分配（不清零） | `http.c:171`、`serve.c:285`（目录页）、`main.c:278`（`Conn`） |
+| `calloc` | 分配 + 清零 | `serve.c:273`（`DirEnt` 数组） |
+| `free` | 释放 | 对应每次 `malloc`/`calloc` |
+| `memcpy` | 块复制 | `http.c`、`serve.c` |
+| `memset` | 块填充 | `net.c:47`（`sockaddr_in` 清零）、`http.c:168` |
 
 **`calloc` vs `malloc`**：目录页用 `calloc` 是必须的——`DirEnt` 数组里没被写到的字段
 如果是垃圾值，后面拼 HTML 时会输出乱码。清零省掉了逐个初始化的代码。
 
-**`qsort` 的比较函数签名**是 `int (*)(const void *, const void *)`，不能改成具体类型，
-否则类型不匹配。本项目 `serve.c:200` 的 `ent_cmp` 就是这么写的。
+**为什么目录排序自己写 `sort_entries()` 而不用 `qsort()`**：目录最多 1024 项，
+十来行双层 `for` 选择排序足够快，也不需要写 `const void *` 回调强转，初学者一目了然。
 
 ### 4.4 时间
 
 | 函数 | 作用 | 本项目位置 |
 |---|---|---|
-| `time` | 取当前时间戳（`time_t`） | `common.c:67,75` |
-| `localtime_s` | 时间戳 → 本地时间结构 | `common.c:69`、`serve.c:45` |
-| `gmtime_s` | 时间戳 → UTC 时间结构 | `common.c:77` |
-| `strftime` | 时间结构 → 格式化字符串 | `common.c:70,80`、`serve.c:46` |
+| `time` | 取当前时间戳（`time_t`） | `common.c:40,52` |
+| `localtime_s` | 时间戳 → 本地时间结构 | `common.c:43`、`serve.c:51` |
+| `gmtime_s` | 时间戳 → UTC 时间结构 | `common.c:55` |
+| `strftime` | 时间结构 → 格式化字符串 | `common.c:47,59`、`serve.c:55` |
 
 **为什么要两个不同的转换函数**：
 
@@ -650,11 +633,11 @@ localtime_r(&t, &tmv);   /* POSIX：输入在前，输出在后 */
 
 | 函数 | 头文件 | 作用 | 本项目位置 |
 |---|---|---|---|
-| `_findfirst` | `<io.h>` | 开始遍历目录，返回句柄 | `serve.c:216` |
-| `_findnext` | `<io.h>` | 取下一项 | `serve.c:237` |
-| `_findclose` | `<io.h>` | 关闭遍历句柄 | `serve.c:239` |
-| `_stat` | `<sys/stat.h>` | 取文件状态（类型/大小/时间） | `serve.c:53,145,153,232` |
-| `_fullpath` | `<stdlib.h>` | 相对路径 → 绝对路径 | `serve.c:39` |
+| `_findfirst` | `<io.h>` | 开始遍历目录，返回句柄 | `serve.c:233` |
+| `_findnext` | `<io.h>` | 取下一项 | `serve.c:253` |
+| `_findclose` | `<io.h>` | 关闭遍历句柄 | `serve.c:255` |
+| `_stat` | `<sys/stat.h>` | 取文件状态（类型/大小/时间） | `serve.c:62,168,178,248` |
+| `_fullpath` | `<stdlib.h>` | 相对路径 → 绝对路径 | `serve.c:36` |
 
 **`_findclose` 必须调**：不调就是句柄泄漏。每访问一次目录泄漏一个句柄，
 压测几千次后 `_findfirst` 会开始失败，表现为「目录页打不开」，但没有任何报错。
@@ -670,9 +653,7 @@ localtime_r(&t, &tmv);   /* POSIX：输入在前，输出在后 */
 本项目把这两句包成 `IS_DIR` / `IS_REG` 宏——这是少数几个「值得保留的宏」，
 因为表达式又长又容易把位名写错。
 
-**`_fullpath(in, NULL, 0)`**：传 `NULL` 表示「你自己分配内存」。
-本项目原来写 `_fullpath(in, buf[2048], ...)` 被 `_FORTIFY_SOURCE` 判为可能溢出而 abort，
-改成 `NULL` 才通过。
+**`_fullpath` 注意点**：本项目给 `_fullpath(out, in, outsz)` 传入足够大的固定缓冲区（2048 字节）并检查返回值是否为 `NULL`。注意 `_fullpath` 仅按词法把相对路径和 `.`/`..` 折叠成绝对路径，不解析符号链接，因此必须配合 L1 分段拦截和 L2 根目录拼接一起使用。
 
 ---
 
@@ -680,35 +661,36 @@ localtime_r(&t, &tmv);   /* POSIX：输入在前，输出在后 */
 
 | # | 函数 | 归属 | 头文件 | 链接 | 项目位置 |
 |---|---|---|---|---|---|
-| 1 | `WSAStartup` | WS2_32 | winsock2.h | `-lws2_32` | net.c:22 |
-| 2 | `WSACleanup` | WS2_32 | winsock2.h | 同上 | net.c:32 |
-| 3 | `WSAGetLastError` | WS2_32 | winsock2.h | 同上 | net.c:23,45,63,72 |
-| 4 | `socket` | WS2_32 | winsock2.h | 同上 | net.c:43 |
-| 5 | `bind` | WS2_32 | winsock2.h | 同上 | net.c:61 |
-| 6 | `listen` | WS2_32 | winsock2.h | 同上 | net.c:71 |
-| 7 | `accept` | WS2_32 | winsock2.h | 同上 | net.c:83 |
-| 8 | `recv` | WS2_32 | winsock2.h | 同上 | net.c:108 |
-| 9 | `send` | WS2_32 | winsock2.h | 同上 | net.c:123 |
-| 10 | `closesocket` | WS2_32 | winsock2.h | 同上 | net.c:64,73,133 |
-| 11 | `setsockopt` | WS2_32 | winsock2.h | 同上 | net.c:53,102 |
-| 12 | `htons` | WS2_32 | winsock2.h | 同上 | net.c:59 |
-| 13 | `htonl` | WS2_32 | winsock2.h | 同上 | net.c:58 |
-| 14 | `inet_ntop` | WS2_32 | ws2tcpip.h | 同上 | net.c:91 |
-| 15 | `CloseHandle` | KERNEL32 | windows.h | 自动 | common.c:52 |
-| 16 | `InitializeCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:33 |
-| 17 | `EnterCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:49,67 |
-| 18 | `LeaveCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:52,73 |
-| 19 | `DeleteCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:53 |
-| 20 | `SetConsoleOutputCP` | KERNEL32 | windows.h | 自动 | main.c:256 |
-| 21 | `SetConsoleCtrlHandler` | KERNEL32 | windows.h | 自动 | main.c:257 |
-| 22 | `_beginthreadex` | UCRT | process.h | 自动 | common.c:47 |
-| 23 | `_stat` | UCRT | sys/stat.h | 自动 | serve.c:53,145,153,232 |
-| 24 | `_fullpath` | UCRT | stdlib.h | 自动 | serve.c:39 |
-| 25 | `_findfirst` | UCRT | io.h | 自动 | serve.c:216 |
-| 26 | `_findnext` | UCRT | io.h | 自动 | serve.c:237 |
-| 27 | `_findclose` | UCRT | io.h | 自动 | serve.c:239 |
-| 28 | `localtime_s` | UCRT | time.h | 自动 | common.c:69, serve.c:45 |
-| 29 | `gmtime_s` | UCRT | time.h | 自动 | common.c:77 |
+| 1 | `WSAStartup` | WS2_32 | winsock2.h | `-lws2_32` | net.c:15 |
+| 2 | `WSACleanup` | WS2_32 | winsock2.h | 同上 | net.c:26 |
+| 3 | `WSAGetLastError` | WS2_32 | winsock2.h | 同上 | net.c:16,39,54,61 |
+| 4 | `socket` | WS2_32 | winsock2.h | 同上 | net.c:37 |
+| 5 | `bind` | WS2_32 | winsock2.h | 同上 | net.c:52 |
+| 6 | `listen` | WS2_32 | winsock2.h | 同上 | net.c:60 |
+| 7 | `accept` | WS2_32 | winsock2.h | 同上 | net.c:72 |
+| 8 | `recv` | WS2_32 | winsock2.h | 同上 | net.c:98 |
+| 9 | `send` | WS2_32 | winsock2.h | 同上 | net.c:109 |
+| 10 | `closesocket` | WS2_32 | winsock2.h | 同上 | net.c:55,62,119 |
+| 11 | `setsockopt` | WS2_32 | winsock2.h | 同上 | net.c:44,88,90 |
+| 12 | `htons` | WS2_32 | winsock2.h | 同上 | net.c:50 |
+| 13 | `htonl` | WS2_32 | winsock2.h | 同上 | net.c:49 |
+| 14 | `inet_ntop` | WS2_32 | ws2tcpip.h | 同上 | net.c:79 |
+| 15 | `CloseHandle` | KERNEL32 | windows.h | 自动 | common.c:25 |
+| 16 | `InitializeCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:22 |
+| 17 | `EnterCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:37,58 |
+| 18 | `LeaveCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:44,64 |
+| 19 | `DeleteCriticalSection` | KERNEL32 | windows.h | 自动 | logger.c:45 |
+| 20 | `SetConsoleOutputCP` | KERNEL32 | windows.h | 自动 | main.c:241 |
+| 21 | `SetConsoleCtrlHandler` | KERNEL32 | windows.h | 自动 | main.c:242 |
+| 22 | `InterlockedIncrement`/`Decrement` | KERNEL32 | windows.h | 自动 | main.c:202,287,288,298 |
+| 23 | `_beginthreadex` | UCRT | process.h | 自动 | common.c:23 |
+| 24 | `_stat` | UCRT | sys/stat.h | 自动 | serve.c:62,168,178,248 |
+| 25 | `_fullpath` | UCRT | stdlib.h | 自动 | serve.c:36 |
+| 26 | `_findfirst` | UCRT | io.h | 自动 | serve.c:233 |
+| 27 | `_findnext` | UCRT | io.h | 自动 | serve.c:253 |
+| 28 | `_findclose` | UCRT | io.h | 自动 | serve.c:255 |
+| 29 | `localtime_s` | UCRT | time.h | 自动 | common.c:43, serve.c:51 |
+| 30 | `gmtime_s` | UCRT | time.h | 自动 | common.c:55 |
 
 其余 `snprintf` / `strcmp` / `malloc` / `fopen` 等标准库函数归属 UCRT，
 位置分散在六个文件里，见第 4 节的分类表。

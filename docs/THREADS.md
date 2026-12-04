@@ -10,19 +10,20 @@
 
 ## 0. 先看一个事实：你已经在用线程了
 
-打开 `src/main.c`，第 285 行到 298 行：
+打开 `src/main.c`，第 276 行到 302 行：
 
 ```c
-285     /* ---- 3. 主循环：只做 accept，处理交给线程 ---- */
-286     while (g_running) {
-287         Conn *c = (Conn *)malloc(sizeof(Conn));
-288         if (!c) continue;
-289         if (net_accept(srv, c) != 0) { ... }
-294         if (thread_spawn(client_worker, c) != 0) { ... }
-298     }
+276     /* 3. 主循环：只负责 accept，收发全部交给工作线程 */
+277     while (g_running) {
+278         Conn *c = (Conn *)malloc(sizeof(Conn));
+279         if (!c) { Sleep(10); continue; }
+281         if (net_accept(srv, c) != 0) { ... }
+287         if (InterlockedIncrement(&g_active_workers) > MAX_WORKERS) { ... }
+297         if (thread_spawn(client_worker, c) != 0) { ... }
+302     }
 ```
 
-这 14 行做的事是：
+这二十多行做的事是：
 
 ```
 主线程：  accept 一个连接  →  丢给新线程  →  立刻回去 accept 下一个
@@ -58,7 +59,7 @@
 │                                                                             │
 │   ┌──────────┐ ┌──────────┐ ┌──────────┐        ┌──────────────────────┐    │
 │   │ 线程1 栈 │ │ 线程2 栈 │ │ 线程3 栈 │  ...   │  堆（malloc 出来的） │    │
-│   │ 局部变量 │ │ 局部变量 │ │ 局部变量 │        │  Conn / html / ThreadCtx │
+│   │ 局部变量 │ │ 局部变量 │ │ 局部变量 │        │  Conn / html             │    │
 │   └──────────┘ └──────────┘ └──────────┘        └──────────────────────┘    │
 │         │            │            │                        │                │
 │         └────────────┴────────────┴────────────────────────┘                │
@@ -195,20 +196,26 @@ while (1) {
 ### 4.1 四个参数收成两个
 
 Windows 原生的 `CreateThread` 和 C 运行时的 `_beginthreadex` 参数都很多。
-你的项目在 `common.c:38` 包了一层：
+你的项目在 `common.c:21` 包了一层极简函数（没有任何多余结构体）：
 
 ```c
-38  int thread_spawn(thread_fn fn, void *arg)
+21  int thread_spawn(ThreadFunc fn, void *arg)
+22  {
+23      uintptr_t h = _beginthreadex(NULL, 0, fn, arg, 0, NULL);
+24      if (h == 0) return -1;
+25      CloseHandle((HANDLE)h);
+26      return 0;
+27  }
 ```
 
 调用时只需要给两样东西：**要跑的函数** 和 **传给它的参数**。
 
 ```c
-/* main.c:294 —— 让 client_worker 在新线程里跑，参数是 c */
+/* main.c:297 —— 让 client_worker 在新线程里跑，参数是 c */
 thread_spawn(client_worker, c);
 ```
 
-### 4.2 为什么中间要有一个「跳板函数」
+### 4.2 工作线程函数为什么固定写 `unsigned __stdcall`？
 
 `_beginthreadex` 要求的线程函数签名是**写死的**：
 
@@ -216,44 +223,30 @@ thread_spawn(client_worker, c);
 unsigned __stdcall f(void *arg);
 ```
 
-但业务代码更愿意写成简单的 `void client_worker(void *arg)`——
-返回值类型对不上（一个要 `unsigned`，一个是 `void`）。
-
-所以 `common.c` 里加了一个转换层：
+所以 `main.c:169` 的工作线程直接写成这个签名（`common.h:48` 定义了别名 `ThreadFunc`）：
 
 ```c
-22  typedef struct {
-23      thread_fn fn;      /* 真正要跑的业务函数 */
-24      void     *arg;     /* 传给它的参数 */
-25  } ThreadCtx;
-
-27  static unsigned __stdcall thread_thunk(void *p)   /* ← 系统要的形状 */
-28  {
-29      ThreadCtx *ctx = (ThreadCtx *)p;
-30      thread_fn  fn  = ctx->fn;
-31      void      *arg = ctx->arg;
-32
-33      free(ctx);          /* 参数已取出，立刻释放，避免泄漏 */
-34      fn(arg);            /* 真正的业务函数 */
-35      return 0;
-36  }
+169 static unsigned __stdcall client_worker(void *arg)
+170 {
+...
+203     return 0;
+204 }
 ```
 
-`thread_thunk` 就是「跳板」：系统调它，它转手调你的 `client_worker`。
-名字里的 `thunk` 就是这个意思——一段只为「转接」而存在的代码。
+这样就不用额外加一层跳板结构体和二次 `malloc`，读起来直接明了。
 
-### 4.3 为什么参数要 malloc
+### 4.3 为什么参数 `Conn *c` 要 `malloc`？
 
-`common.c:40`：
+`main.c:278`：
 
 ```c
-40      ThreadCtx *ctx = (ThreadCtx *)malloc(sizeof(ThreadCtx));
+278     Conn *c = (Conn *)malloc(sizeof(Conn));
 ```
 
-**不能传栈上的局部变量**。因为 `thread_spawn` 返回后，它的栈帧就失效了，
-而新线程可能还没开始跑。那时它拿到的就是一个野指针。
+**不能传栈上的局部变量**。因为主循环很快就会进入下一轮 `accept()`；如果传栈上变量地址，
+多个工作线程就会共享同一块栈内存，或者主循环改写它。
 
-用 `malloc` 在堆上分配，生命周期由线程自己 `free`（第 33 行），这是标准做法。
+用 `malloc` 在堆上分配，每个连接一份，生命周期由线程自己末尾 `free(c)`（`main.c:201`），这是标准做法。
 
 ### 4.4 为什么用 `_beginthreadex` 不用 `CreateThread`
 
@@ -519,15 +512,15 @@ InterlockedIncrement(&g_atomic);
 
 | 步骤 | 位置 | 说明 |
 |---|---|---|
-| 主循环 accept | `main.c:286-293` | 只做这一件事，永远是快的 |
-| 分配 Conn | `main.c:287` | 每个连接一份，堆上 |
-| 开线程 | `main.c:294` → `common.c:38` | 传 `client_worker` + `Conn*` |
-| 线程入口 | `common.c:27` | 跳板，转手调业务函数 |
-| 读请求 | `main.c:178-185` | 循环 `recv` 直到 `\r\n\r\n` |
-| 解析 | `main.c:207` | 失败就 400 |
-| 处理 | `main.c:212` → `main.c:65` | 分发到静态文件/目录/错误页 |
-| 记日志 | `main.c:213` → `logger.c:56` | 这里进临界区 |
-| 收尾 | `main.c:217-218` | 关套接字、`free(Conn)` |
+| 主循环 accept | `main.c:277-285` | 只做这一件事，永远是快的 |
+| 分配 Conn | `main.c:278` | 每个连接一份，堆上 |
+| 并发上限保护 | `main.c:287-295` | `InterlockedIncrement(&g_active_workers) > 256` 则回 503 |
+| 开线程 | `main.c:297` → `common.c:21` | 传 `client_worker` + `Conn*` |
+| 读请求头 | `main.c:176` → `main.c:146` | 循环 `recv` 直到 `\r\n\r\n` |
+| 解析 | `main.c:190` | 失败就 400 |
+| 处理 | `main.c:195` → `main.c:49` | 分发到静态文件/目录/错误页 |
+| 记日志 | `main.c:196` → `logger.c:48` | 这里进临界区 |
+| 收尾 | `main.c:200-202` | 关套接字、`free(Conn)`、活跃数减 1 |
 
 **两个线程安全的关键点**：
 

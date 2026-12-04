@@ -1,8 +1,8 @@
 # MiniHttpd 逐行讲解教程（按实现顺序）
 
-> 配套代码：本仓库 `src/` 下 **6 个 `.c` + 5 个 `.h`，共 1553 行**。
-> 环境：Windows + MinGW-W64 gcc 16.1.0，`-Wall -Wextra -std=c11` 零警告。
-> 文中所有行号都对应仓库里的真实文件，所有数字都是实际跑出来的。
+> 配套代码：本仓库 `src/` 下 **6 个 `.c` + 5 个 `.h`，共 1510 行**。
+> 环境：Windows + MinGW-W64，`-Wall -Wextra -std=c11` 零警告标准。
+> 文中所有行号都严格对应当前仓库里的重构后源码（如想先快速备战答辩，可先看 [DEFENSE_GUIDE.md](DEFENSE_GUIDE.md)）。
 >
 > 这一版和上一版的区别集中在两件事：**改成按「你真正敲代码的顺序」讲**——
 > 先写头文件（定契约），再写实现；模块从底层往上层堆：`common → net → http → serve → logger → main`；
@@ -29,21 +29,21 @@ C 语言里名字不是随便起的，看懂了名字，一半的代码就不用
 | 0 | 这份教程怎么用 | —— | —— |
 | 1 | 实现顺序：为什么先写头文件 | —— | —— |
 | 2 | 自主写的头文件到底是什么 | 5 个 `.h` 通用 | 258 |
-| 3 | 第 1 步：`common.h` 逐行 | `common.h` | 78 |
-| 4 | 第 2 步：`common.c` 逐行 | `common.c` | 81 |
-| 5 | 第 3 步：`net.h` 逐行 | `net.h` | 45 |
-| 6 | 第 4 步：`net.c` 逐行 | `net.c` | 134 |
-| 7 | 第 5 步：`http.h` 逐行 | `http.h` | 69 |
-| 8 | 第 6 步：`http.c` 逐行 | `http.c` | 366 |
-| 9 | 第 7 步：`serve.h` 逐行 | `serve.h` | 40 |
-| 10 | 第 8 步：`serve.c` 逐行 | `serve.c` | 335 |
-| 11 | 第 9 步：`logger.h` 逐行 | `logger.h` | 26 |
-| 12 | 第 10 步：`logger.c` 逐行 | `logger.c` | 74 |
-| 13 | 第 11 步：`main.c` 逐行（把五层接起来） | `main.c` | 305 |
+| 3 | 第 1 步：`common.h` 逐行 | `common.h` | 58 |
+| 4 | 第 2 步：`common.c` 逐行 | `common.c` | 59 |
+| 5 | 第 3 步：`net.h` 逐行 | `net.h` | 41 |
+| 6 | 第 4 步：`net.c` 逐行 | `net.c` | 120 |
+| 7 | 第 5 步：`http.h` 逐行 | `http.h` | 62 |
+| 8 | 第 6 步：`http.c` 逐行 | `http.c` | 358 |
+| 9 | 第 7 步：`serve.h` 逐行 | `serve.h` | 36 |
+| 10 | 第 8 步：`serve.c` 逐行 | `serve.c` | 373 |
+| 11 | 第 9 步：`logger.h` 逐行 | `logger.h` | 23 |
+| 12 | 第 10 步：`logger.c` 逐行 | `logger.c` | 65 |
+| 13 | 第 11 步：`main.c` 逐行（把五层接起来） | `main.c` | 315 |
 | 14 | 编译与链接：从 6 个 `.c` 到一个 `.exe` | —— | —— |
-| 15 | 验收：24 项实测数据 | —— | —— |
+| 15 | 验收：27 项检查对照与演示命令 | —— | —— |
 | 附录 A | 英文名 → 中文对照总表 | —— | —— |
-| 附录 B | 7 个结构体字段速查 | —— | —— |
+| 附录 B | 6 个结构体字段速查 | —— | —— |
 | 附录 C | 教材章节落点 | —— | —— |
 | 附录 D | 常见错误对照表（都是真实报错） | —— | —— |
 | 结语 | 这份代码做到了什么、还有什么没做 | —— | —— |
@@ -60,7 +60,7 @@ C 语言里名字不是随便起的，看懂了名字，一半的代码就不用
 cd <仓库目录>
 .\build.bat                      # 编译（内部就是一条 gcc 命令）
 .\run.bat                        # 启动，浏览器打开 http://127.0.0.1:8080/
-python tests\test_server.py      # 24 项自动验收
+python tests\test_server.py      # 27 项自动验收
 ```
 
 手动编译只有一条命令：
@@ -136,7 +136,7 @@ gcc -O2 -Wall -Wextra -std=c11 src\*.c -o httpserver.exe -lws2_32
 
 ### 1.3 为什么 `http` 必须排在 `serve` 前面
 
-看 `serve.c` 第 23 行：
+看 `serve.c` 第 19 行：
 
 ```c
 #include "http.h"
@@ -150,7 +150,7 @@ gcc -O2 -Wall -Wextra -std=c11 src\*.c -o httpserver.exe -lws2_32
 
 ### 1.4 为什么 `logger` 排在倒数第二
 
-全项目只有 `main.c` 调 `logger_access()`（第 192、197、210、213 行）。
+全项目只有 `main.c` 调 `logger_access()`（第 183、192、196、291 行）。
 它没有任何下游依赖，所以放在哪里都能编——但放在 `main` 之前写，
 好处是你写 `main` 的时候它已经能用了，不用回头补。
 
@@ -196,7 +196,7 @@ fatal error: common.h: No such file or directory
 | 能放 | 例子 | 为什么可以 |
 |---|---|---|
 | 宏定义 | `#define PATH_SEP '\\'` | 预处理阶段替换，不产生符号 |
-| 类型别名 | `typedef void (*thread_fn)(void *arg);` | 类型不占存储，重复定义也合法（只要一致） |
+| 类型别名 | `typedef unsigned (__stdcall *ThreadFunc)(void *arg);` | 类型不占存储，重复定义也合法（只要一致） |
 | 结构体**定义** | `typedef struct { ... } Conn;` | 只要每个 `.c` 里长得一样，就不算重复 |
 | 函数**声明** | `int net_init(void);` | 声明可以有无数份，链接器只认定义 |
 | 全局变量**声明** | `extern int g_x;` | 只是「告诉编译器有这么个变量」 |
@@ -206,7 +206,7 @@ fatal error: common.h: No such file or directory
 
 ### 2.3 `#ifndef` / `#define` / `#endif` 三行是干什么的
 
-每个头文件开头都有这三行（`common.h` 第 11～12 行，末尾第 57 行）：
+每个头文件开头都有这三行（`common.h` 第 10～11 行，末尾第 58 行）：
 
 ```c
 #ifndef COMMON_H          /* if not define：如果还没定义过 COMMON_H 这个宏 */
@@ -217,8 +217,8 @@ fatal error: common.h: No such file or directory
 
 它防的是**同一个 `.h` 在一个 `.c` 里被包含两次**。
 
-什么时候会发生两次？比如 `main.c` 第 19～23 行包含了 5 个头文件，
-其中 `http.h` 第 15 行又包含了 `net.h`，而 `main.c` 自己也包含了 `net.h`：
+什么时候会发生两次？比如 `main.c` 第 9～13 行包含了 5 个头文件，
+其中 `http.h` 第 12 行又包含了 `net.h`，而 `main.c` 自己也包含了 `net.h`：
 
 ```c
 /* main.c */
@@ -232,18 +232,10 @@ fatal error: common.h: No such file or directory
 
 这个宏名字的惯例是「文件名大写 + `_H`」：`COMMON_H`、`NET_H`、`HTTP_H`、`SERVE_H`、`LOGGER_H`。
 
-### 2.4 实测：81 行的文件，预处理后是 75837 行
+### 2.4 实测：几十行的文件，预处理后会展开成 7 万多行
 
-`#include` 是**纯文本复制**，不是「加载一个库」。用 `gcc -E`（只做预处理）看一眼：
-
-```
-common.c  源    81 行  →  预处理后  75837 行
-net.c     源   134 行  →  预处理后  76021 行
-http.c    源   366 行  →  预处理后  76170 行
-serve.c   源   335 行  →  预处理后  76253 行
-logger.c  源    74 行  →  预处理后  75844 行
-main.c    源   305 行  →  预处理后  76245 行
-```
+`#include` 是**纯文本复制**，不是「加载一个库」。用 `gcc -E`（只做预处理）可以看到：
+原本只有几十到三百多行的 `.c` 文件（例如 `common.c` 59 行、`net.c` 120 行、`http.c` 358 行、`serve.c` 373 行、`logger.c` 65 行、`main.c` 315 行），展开系统头文件后全部会变成 **7 万多行**。
 
 **每一行源文件背后都藏着 7 万多行。** 多出来的 7.5 万行几乎全是 `windows.h` +
 `winsock2.h` 展开的内容——这就是为什么第 3 章要强调头文件顺序：
@@ -351,8 +343,8 @@ gcc -O2 -Wall -Wextra -std=c11 -c src\main.c -o main.o
 ---
 ## 3. 第 1 步：`common.h` 逐行
 
-> `common.h` 57 行。它是全项目**唯一没有被别人 `#include` 以外用途**的文件——
-> 所有模块都包含它，所以它一旦写错，六个文件一起报错。
+> `common.h` 58 行。它是全项目所有模块都会包含的基础头文件——
+> 一旦写错，六个 `.c` 文件会一起报错。
 
 ### 3.1 这个文件为什么存在
 
@@ -366,10 +358,10 @@ gcc -O2 -Wall -Wextra -std=c11 -c src\main.c -o main.o
 | 类别 | 内容 | 为什么值得留下 |
 |---|---|---|
 | 位掩码简化 | `IS_DIR` / `IS_REG` | `(st.st_mode & _S_IFDIR) != 0` 又长又容易把位名写错，宏名直接说出了意图 |
-| 语义防错 | `str_caseeq` | `_stricmp(a,b)==0` 的 `==0` 反转是高频笔误，宏名消灭了它 |
+| 语义防错 | `str_caseeq` / `str_ncaseeq` | `_stricmp(a,b)==0` 的 `==0` 反转是高频笔误，宏名消灭了它 |
 | 表达意图 | `PATH_SEP` | 拼路径时读得出「这是分隔符」，不是某个魔法字符 |
 
-外加两个函数声明（`thread_spawn` / `time_now` / `time_http`），它们是 `common.c` 对外的接口。
+外加线程函数别名 `ThreadFunc` 与三个函数声明（`thread_spawn` / `time_now` / `time_http`），它们是 `common.c` 对外的接口。
 
 ### 3.2 名字对照
 
@@ -378,72 +370,59 @@ gcc -O2 -Wall -Wextra -std=c11 -c src\main.c -o main.o
 | `PATH_SEP` | 路径分隔符 | 宏 | `'\\'`，拼路径时用它而不是写死 |
 | `IS_DIR` | 是目录吗 | 宏 | 判断 `st_mode` 里的目录位 |
 | `IS_REG` | 是普通文件吗 | 宏 | regular file，普通文件 |
-| `str_caseeq` | 字符串（大小写）相等 | 宏函数 | 忽略大小写比较，等价 `stricmp(...)==0` |
-| `thread_fn` | 线程函数（类型） | 函数指针类型 | `void (*)(void *)`，我们的业务线程长这样 |
-| `thread_spawn` | 启动线程 | 函数 | spawn = 产卵/派生 |
+| `str_caseeq` | 字符串（大小写）相等 | 宏函数 | 忽略大小写比较，等价 `_stricmp(...)==0` |
+| `str_ncaseeq` | 前 n 字符忽略大小写相等 | 宏函数 | 用于 Windows 路径前缀校验，等价 `_strnicmp(...)==0` |
+| `ThreadFunc` | 线程函数（类型） | 函数指针类型 | `unsigned (__stdcall *)(void *)`，正好匹配 `_beginthreadex` 要求 |
+| `thread_spawn` | 启动线程 | 函数 | spawn = 派生线程 |
 | `time_now` | 现在时间 | 函数 | 本地时间，给日志用 |
 | `time_http` | HTTP 时间 | 函数 | GMT 时间，给 `Date:` 头用 |
 
-### 3.3 逐行表（1～36 行：开头与头文件）
+### 3.3 逐行表（1～35 行：开头与头文件）
 
 | 行 | 这一行在做什么 | 标记 |
 |---|---|---|
-| 1–10 | 文件头注释：说明本文件只有三类东西（位掩码宏 / 大小写比较 / 线程函数） | —— |
-| 11 | `#ifndef COMMON_H`：if not define，如果宏 `COMMON_H` 还没定义过，就继续往下；否则跳到 `#endif`（第 57 行） |  |
-| 12 | `#define COMMON_H`：立刻定义它。这两行合起来就是「头文件保护」，防止重复包含（原理见 2.3） |  |
-| 14–16 | 注释：解释为什么必须先定义 `WIN32_LEAN_AND_MEAN` | —— |
-| 17 | `#ifndef WIN32_LEAN_AND_MEAN`：如果调用方（或编译参数）没定义过 |  |
-| 18 | `# define WIN32_LEAN_AND_MEAN`：定义它。作用只有一个——**叫 `windows.h` 别把老的 `winsock.h` 拉进来** |  |
-| 19 | `#endif`：配对结束 |  |
-| 21 | 注释：说明「顺序很重要」 | —— |
-| 22 | `#include <winsock2.h>`：Winsock **2.x** 的主头文件。`socket` / `bind` / `listen` / `accept` / `send` / `recv` / `closesocket` 全在这里 |  |
-| 23 | `#include <ws2tcpip.h>`：winsock2 的扩展，`inet_ntop`（把 4 字节 IP 转成 `"127.0.0.1"`）在这里。**不加这个头文件，`inet_ntop` 会报「未声明」** |  |
-| 24 | `#include <windows.h>`：Windows 总头。本项目用到它的 `CRITICAL_SECTION`、`HANDLE`、`CloseHandle`、`SetConsoleOutputCP`、`BOOL`、`DWORD` |  |
-| 25 | `#include <process.h>`：提供 `_beginthreadex`（创建线程） |  |
-| 26 | `#include <io.h>`：提供 `_findfirst` / `_findnext` / `_findclose`（扫目录，第 10 章用） |  |
-| 27 | `#include <direct.h>`：**这一版其实没用到它的任何函数**（`_getcwd`/`_mkdir`/`_chdir` 一个都没调）。我实测过：删掉这一行照样零警告编译通过。留着是为了和完整版一致 |  |
-| 28 | `#include <sys/stat.h>`：提供 `_stat()` 和 `struct _stat`（取文件大小/类型/修改时间）。**`_fullpath` 不在这里，在 `<stdlib.h>`** |  |
-| 30 | `#include <stdio.h>`：`FILE`、`fopen`、`fread`、`fprintf`、`snprintf`、`fseek`、`ftell` |  |
-| 31 | `#include <stdlib.h>`：`malloc` / `free` / `atoi` / `strtol` / `qsort` / `_fullpath` / `exit` |  |
-| 32 | `#include <string.h>`：`strlen` / `strcmp` / `strchr` / `strstr` / `strrchr` / `memcpy` / `memset` / `strpbrk` |  |
-| 33 | `#include <stdarg.h>`：`va_list` / `va_start` / `va_end`，第 10 章的 `app()` 用它做可变参数拼接 |  |
-| 34 | `#include <stdint.h>`：`uintptr_t`（能装下指针的整数，第 4 章存线程句柄用）、`intptr_t`（第 10 章存 `_findfirst` 句柄用） |  |
-| 35 | `#include <time.h>`：`time_t` / `struct tm` / `time()` / `strftime()` |  |
-| 36 | `#include <ctype.h>`：`isalpha`（是字母吗）/ `iscntrl`（是控制字符吗）/ `isalnum`（是字母或数字吗） |  |
+| 1–9 | 文件头注释：说明本文件集中放置共用头文件、宏、线程函数与时间函数 | —— |
+| 10 | `#ifndef COMMON_H`：if not define，如果宏 `COMMON_H` 还没定义过，就继续往下；否则跳到 `#endif`（第 58 行） |  |
+| 11 | `#define COMMON_H`：立刻定义它。这两行合起来就是「头文件保护」，防止重复包含 |  |
+| 13–14 | 注释：解释为什么必须先定义 `WIN32_LEAN_AND_MEAN` | —— |
+| 15 | `#ifndef WIN32_LEAN_AND_MEAN`：如果调用方（或编译参数）没定义过 |  |
+| 16 | `# define WIN32_LEAN_AND_MEAN`：作用只有一个——**叫 `windows.h` 别把老的 `winsock.h` 拉进来** |  |
+| 17 | `#endif`：配对结束 |  |
+| 19 | 注释：说明「头文件顺序不能乱」 | —— |
+| 20 | `#include <winsock2.h>`：Winsock **2.x** 的主头文件。`socket` / `bind` / `listen` / `accept` / `send` / `recv` / `closesocket` 全在这里 |  |
+| 21 | `#include <ws2tcpip.h>`：winsock2 的扩展，`inet_ntop` 在这里 |  |
+| 22 | `#include <windows.h>`：Windows 总头。本项目用到 `CRITICAL_SECTION`、`HANDLE`、`CloseHandle`、`InterlockedIncrement`、`SetConsoleOutputCP` |  |
+| 23 | `#include <process.h>`：提供 `_beginthreadex`（创建线程） |  |
+| 24 | `#include <io.h>`：提供 `_findfirst` / `_findnext` / `_findclose`（扫目录） |  |
+| 25 | `#include <direct.h>`：目录操作相关 Windows 声明 |  |
+| 26 | `#include <sys/stat.h>`：提供 `_stat()` 和 `struct _stat`（取文件大小/类型/修改时间） |  |
+| 28 | `#include <stdio.h>`：`FILE`、`fopen`、`fread`、`fprintf`、`snprintf`、`fseek`、`ftell` |  |
+| 29 | `#include <stdlib.h>`：`malloc` / `free` / `atoi` / `strtol` / `_fullpath` |  |
+| 30 | `#include <string.h>`：`strlen` / `strcmp` / `strchr` / `strstr` / `strrchr` / `memcpy` / `memset` / `strpbrk` |  |
+| 31 | `#include <errno.h>`：提供 `errno` 和 `ERANGE`，`http.c` 用它检测 `strtol` 数值溢出 |  |
+| 32 | `#include <stdint.h>`：`uintptr_t`、`intptr_t`（存线程句柄和 `_findfirst` 句柄） |  |
+| 33 | `#include <time.h>`：`time_t` / `struct tm` / `time()` / `strftime()` |  |
+| 34 | `#include <ctype.h>`：`isalpha` / `iscntrl` / `isalnum` |  |
 
-> **关于第 25、27 行的顺序，给一个可复现的验证**：把这两行对调，编译会出现大量
-> `redefinition`（重定义）错误。因为 `windows.h` 会先拉进老的 `winsock.h`，
-> 而 `winsock.h` 和 `winsock2.h` 里有同名的 `fd_set`、`timeval` 等结构体。
-> 所以顺序是**硬要求**，不是风格问题。
-
-### 3.4 逐行表（38～46 行：三个宏）
+### 3.4 逐行表（36～45 行：四个宏）
 
 | 行 | 这一行在做什么 | 标记 |
 |---|---|---|
-| 38 | 注释：路径分隔符 | —— |
-| 39 | `#define PATH_SEP '\\'` —— **两个反斜杠是因为 C 字符里 `\` 是转义引导符**，`'\\'` 才表示「一个反斜杠字符」。它的实际值是 `0x5C`。拼路径时用它：`full[used++] = PATH_SEP;` | + |
-| 41 | 注释：`_stat` 能同时回答「存在吗」「是目录吗」「多大」 | —— |
-| 42 | `#define IS_DIR(st) (((st).st_mode & _S_IFDIR) != 0)` —— 注意 `(st).st_mode`，**括号必须包住 `st`**：因为宏是文本替换，如果写成 `st.st_mode`，调用 `IS_DIR(*p)` 就会展开成 `*p.st_mode`，语义完全变了（`.` 优先级高于 `*`）。`_S_IFDIR` 是「目录」这个类型位的掩码，按位与一下就能判断 | ★ |
-| 43 | `#define IS_REG(st) (((st).st_mode & _S_IFREG) != 0)` —— `REG` = regular，普通文件。用来把「设备文件、管道、套接字」这类特殊文件挡在外面（`serve.c` 第 163 行用它） |  |
-| 45 | 注释：HTTP 头名不区分大小写 | —— |
-| 46 | `#define str_caseeq(a, b) (_stricmp((a), (b)) == 0)` —— `case` = 大小写，`eq` = equal。`_stricmp` 返回 0 表示**忽略大小写后相等**。为什么必须有它？因为 HTTP 规定头名不区分大小写，`Host:`、`host:`、`HOST:` 都得认（`http.c` 里用它判断头名） | ★ |
+| 37 | `#define PATH_SEP '\\'` —— `'\\'` 表示一个反斜杠字符（`0x5C`） | + |
+| 40 | `#define IS_DIR(st) (((st).st_mode & _S_IFDIR) != 0)` —— 判断是否为目录 | ★ |
+| 41 | `#define IS_REG(st) (((st).st_mode & _S_IFREG) != 0)` —— 判断是否为普通文件 |  |
+| 44 | `#define str_caseeq(a, b) (_stricmp((a), (b)) == 0)` —— 忽略大小写相等（用于 HTTP 头名、扩展名） | ★ |
+| 45 | `#define str_ncaseeq(a, b, n) (_strnicmp((a), (b), (n)) == 0)` —— 忽略大小写比较前 n 个字符（用于 Windows 路径前缀检查） | ★ |
 
-> **一个小实验，验证第 42 行的括号为什么不能省**：
-> 把 `IS_DIR(st)` 改成 `((st.st_mode & _S_IFDIR) != 0)`，然后在 `serve.c` 里所有
-> `IS_DIR(st)`（传的是结构体）仍然能编——因为那里传的就是结构体。
-> 但只要有人写 `IS_DIR(*p)` 就立刻编不过。**宏的参数永远加括号，是 C 语言里最便宜的保险。**
-
-### 3.5 逐行表（48～57 行：对外接口）
+### 3.5 逐行表（47～58 行：对外接口）
 
 | 行 | 这一行在做什么 | 标记 |
 |---|---|---|
-| 48–49 | 注释：启动一个「分离」线程；成功 0、失败 -1 | —— |
-| 50 | `typedef void (*thread_fn)(void *arg);` —— **这一行是全项目最难读的一行**，拆开看：`thread_fn` 是「类型名」；`void (*)(void *)` 是「指向函数的指针，参数是 `void*`，返回 `void`」。读法：**从 `thread_fn` 往里读，先看到 `*` 说明它是指针，再看到 `(void *)` 说明指向的是函数**。为什么用 `void*`？因为线程要能接收任意类型的参数（`main.c` 传的是 `Conn*`） | ★ |
-| 51 | `int thread_spawn(thread_fn fn, void *arg);` —— 声明。`fn` 是要在新线程里跑的函数，`arg` 是传给它的参数。**只有声明，实现在 `common.c` 第 38 行** |  |
-| 53 | 注释：日志用本地时间，HTTP Date 必须用 GMT | —— |
-| 54 | `void time_now(char *buf, size_t n);` —— `buf` 是输出缓冲区，`n` 是它的容量（`size_t` = 无符号整数，`sizeof` 的返回类型）。**没有返回值**，因为失败也没有合理的补救方式 |  |
-| 55 | `void time_http(char *buf, size_t n);` —— 同样两个参数，输出格式不同 |  |
-| 57 | `#endif /* COMMON_H */` —— 保护结束 |  |
+| 48 | `typedef unsigned (__stdcall *ThreadFunc)(void *arg);` —— 直接采用 `_beginthreadex` 要求的原生线程签名，去掉了复杂的跳板结构体 | ★ |
+| 52 | `int thread_spawn(ThreadFunc fn, void *arg);` —— 声明。`fn` 是要在新线程里跑的函数，`arg` 是传给它的参数，实现在 `common.c` 第 21 行 |  |
+| 55 | `void time_now(char *buf, size_t n);` —— 格式化本地时间 |  |
+| 56 | `void time_http(char *buf, size_t n);` —— 格式化 GMT 时间 |  |
+| 58 | `#endif /* COMMON_H */` —— 保护结束 |  |
 
 ### 3.6 易错点
 
@@ -451,181 +430,93 @@ gcc -O2 -Wall -Wextra -std=c11 -c src\main.c -o main.o
 |---|---|---|
 | 先 `#include <windows.h>` 再 `#include <winsock2.h>` | 几百条 `redefinition` | 顺序固定：winsock2 在前 |
 | 忘了 `WIN32_LEAN_AND_MEAN` | 同上 | 定义在 `windows.h` 之前 |
-| 用 `if (s < 0)` 判断套接字失败 | 条件永远为假，程序「看起来正常」但实际在用坏套接字 | `if (s == INVALID_SOCKET)` |
-| 宏参数不加括号 `#define SQ(x) x*x` | `SQ(1+2)` 展开成 `1+2*1+2 = 5` | `#define SQ(x) ((x)*(x))` |
+| 用 `if (s < 0)` 判断套接字失败 | 条件永远为假 | `if (s == INVALID_SOCKET)` |
+| 宏参数不加括号 `#define SQ(x) x*x` | `SQ(1+2)` 展开成 `5` | `#define SQ(x) ((x)*(x))` |
 | 忘了 `#endif` | 报 `unterminated conditional directive` | 每个 `#ifndef` 配一个 `#endif` |
 
 ---
 
 ## 4. 第 2 步：`common.c` 逐行
 
-> `common.c` 81 行，只有 **2 个对外函数** + 1 个内部跳板函数。
-> 但这两件事（创建线程、格式化时间）全项目都在用，所以必须第一次就写对。
+> `common.c` 59 行，只有 **3 个非常直白的函数**：`thread_spawn`、`time_now`、`time_http`。
+> 重构去掉了 `ThreadCtx` 和 `thread_thunk` 跳板层，逻辑更直观。
 
 ### 4.1 名字对照
 
 | 名字 | 中文 | 说明 |
 |---|---|---|
-| `ThreadCtx` | 线程上下文 | context 的缩写。装「函数 + 参数」两样东西，用来穿过 `void*` 这道门 |
-| `thread_thunk` | 线程跳板 | thunk 是术语，指「做类型转换的中转函数」。它把 `unsigned __stdcall(void*)` 转成 `void(void*)` |
-| `_beginthreadex` | 开始线程（扩展版） | 括号里的 6 个参数见 4.3 |
-| `CloseHandle` | 关闭句柄 | 放弃对内核对象的控制权，**不终止线程** |
-| `time_t` | 时间类型 | 通常是从 1970-01-01 起的秒数（`long long`） |
-| `struct tm` | 分解后的时间 | 装着年/月/日/时/分/秒 9 个字段 |
-| `localtime_s` | 本地时间（安全版） | 转成**本地**时区的 `struct tm` |
-| `gmtime_s` | GMT 时间（安全版） | 转成**UTC** 的 `struct tm` |
-| `strftime` | 字符串格式化时间 | str + format + time，按格式串输出 |
+| `ThreadFunc` | 线程函数指针类型 | `unsigned (__stdcall *)(void *)` |
+| `_beginthreadex` | 开始线程（扩展版） | Windows C 运行库推荐的线程创建函数 |
+| `CloseHandle` | 关闭句柄 | 放弃句柄控制权让线程分离运行，**不终止线程** |
+| `time_t` | 时间类型 | 从 1970-01-01 起的秒数 |
+| `struct tm` | 分解后的时间 | 年/月/日/时/分/秒 |
+| `localtime_s` | 本地时间（安全版） | 转成本地时区的 `struct tm` |
+| `gmtime_s` | GMT 时间（安全版） | 转成 UTC 的 `struct tm` |
+| `strftime` | 字符串格式化时间 | 按格式串输出 |
 
-### 4.2 逐行表（22～36 行：`ThreadCtx` 与跳板）
-
-```c
-22  typedef struct {
-23      thread_fn fn;
-24      void     *arg;
-25  } ThreadCtx;
-26
-27  static unsigned __stdcall thread_thunk(void *p)
-28  {
-29      ThreadCtx *ctx = (ThreadCtx *)p;
-30      thread_fn  fn  = ctx->fn;
-31      void      *arg = ctx->arg;
-32
-33      free(ctx);
-34      fn(arg);
-35      return 0;
-36  }
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 22–25 | 定义一个结构体 `ThreadCtx`（线程上下文）。**为什么需要它？** `_beginthreadex` 只能传**一个** `void*` 参数，但我们要传两样东西（函数 + 参数）。所以打个包：把两样塞进一个结构体，传结构体的地址，进去再拆开 | ★ |
-| 23 | `thread_fn fn;` —— 字段 `fn`：要在新线程里执行的函数。类型是第 71 行定义的那个函数指针 |  |
-| 24 | `void *arg;` —— 字段 `arg`：传给 `fn` 的参数。`void*` 是「无类型指针」，可以装任何指针（`main.c` 装的是 `Conn*`） |  |
-| 27 | `static unsigned __stdcall thread_thunk(void *p)` —— `static` = 只在本文件可见（外部链接不到）；`unsigned __stdcall` 是系统要求的线程函数签名（`unsigned` 是返回类型；`__stdcall` 是调用约定：参数从右往左压栈、由被调用方清栈）；`p` 就是上面那个 `ThreadCtx*`，但类型是 `void*` | ★ |
-| 29 | `ThreadCtx *ctx = (ThreadCtx *)p;` —— **强制类型转换**：把 `void*` 还原成 `ThreadCtx*`。`(ThreadCtx *)` 是「请把这个地址当成 ThreadCtx 结构体的地址看」 |  |
-| 30 | `thread_fn fn = ctx->fn;` —— 把函数指针取出来存到局部变量。`->` 是「通过指针访问成员」 |  |
-| 31 | `void *arg = ctx->arg;` —— 参数也取出来存局部变量。**为什么第 30、31 行要先存出来，第 33 行才 free？** 因为 `free(ctx)` 之后 `ctx` 指向的内存已经还给系统，再访问 `ctx->fn` 就是「释放后使用」（use-after-free），可能崩溃也可能看起来正常——这种 bug 最难查 | ★ |
-| 33 | `free(ctx);` —— 释放。**进线程第一件事就释放**，而不是等函数末尾：万一 `fn(arg)` 里提前 return 或抛异常，也不会泄漏 |  |
-| 34 | `fn(arg);` —— 调用真正的业务函数。这里发生了一次「签名转换」：系统要的是 `unsigned __stdcall(void*)`，业务要的是 `void(void*)`，跳板把两者对上 | ★ |
-| 35 | `return 0;` —— 线程函数的返回值会变成线程的退出码。返回 0 表示正常结束 |  |
-
-### 4.3 逐行表（38～54 行：`thread_spawn`）
+### 4.2 逐行表（21～27 行：`thread_spawn`）
 
 ```c
-38  int thread_spawn(thread_fn fn, void *arg)
-39  {
-40      ThreadCtx *ctx = (ThreadCtx *)malloc(sizeof(ThreadCtx));
-41      uintptr_t  h;
-42
-43      if (!ctx) return -1;
-44      ctx->fn  = fn;
-45      ctx->arg = arg;
-46
-47      h = _beginthreadex(NULL, 0, thread_thunk, ctx, 0, NULL);
-48      if (h == 0) { free(ctx); return -1; }
-49
-50      /* 关掉句柄 = 让线程「分离」：它跑完自动回收，主线程不用等也不会泄漏。
-51       * 注意 CloseHandle 不会终止线程，只是放弃对它的控制权。 */
-52      CloseHandle((HANDLE)h);
-53      return 0;
-54  }
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 38 | 函数签名。`fn` 业务函数，`arg` 它的参数。返回 0 成功、-1 失败 |  |
-| 40 | `malloc(sizeof(ThreadCtx))` —— 在**堆**上分配 16 字节（64 位下两个指针各 8 字节）。**为什么不用局部变量？** 局部变量在函数返回时就没了，而线程可能还在用；必须是堆内存，由线程自己 free | ★ |
-| 41 | `uintptr_t h;` —— `h` 装线程句柄。**为什么不用 `HANDLE`？** 因为 `_beginthreadex` 的返回类型是 `uintptr_t`（整数），转成 `HANDLE` 需要显式转换，直接存整数再转更干净 |  |
-| 43 | `if (!ctx) return -1;` —— `!ctx` 等价 `ctx == NULL`。内存不足时 `malloc` 返回 `NULL`。**每个 `malloc` 后面都必须有这个检查** |  |
-| 44 | `ctx->fn = fn;` —— 把参数存进结构体字段 |  |
-| 45 | `ctx->arg = arg;` —— 同上 |  |
-| 47 | `_beginthreadex` 的 6 个参数，从左到右：① `NULL` 安全属性（用默认）② `0` 栈大小（用默认 1MB）③ `thread_thunk` 线程入口 ④ `ctx` 传给入口的参数 ⑤ `0` 创建标志（0 = 立刻开始跑，`CREATE_SUSPENDED` 才是挂起）⑥ `NULL` 线程 ID 输出（不要） | ★ |
-| 48 | `if (h == 0)` —— **失败返回 0，不是 -1**（这是 `_beginthreadex` 的特殊之处，和大多数 Windows API 不同）。失败要把 `ctx` 释放掉，否则泄漏 | ★ |
-| 52 | `CloseHandle((HANDLE)h);` —— **这一行是最容易误解的**：它**不会终止线程**，只是「关掉句柄」，也就是放弃对线程的控制权。效果是线程跑完后系统自动回收它的资源，主线程不用 `WaitForSingleObject` 等它。这叫「分离线程」（detached thread） | ★ |
-| 53 | `return 0;` —— 告诉调用方「线程已经跑起来了」 |  |
-
-> **为什么不用 `CreateThread`？**
-> `CreateThread` 不会初始化 C 运行库的「每线程数据」（`errno`、`strtok` 的内部状态、
-> `localtime_s` 的缓冲区等）。我们的线程里要 `fopen`/`fprintf`/`localtime_s`，
-> 全都要用到这些数据。`_beginthreadex` 内部会先建好再调你的函数。
-> **规则：Windows 上「多线程 + 任何 CRT 函数」一律用 `_beginthreadex`。** 这条属于。
-
-### 4.4 逐行表（65～81 行：两个时间函数）
-
-```c
-65  void time_now(char *buf, size_t n)
-66  {
-67      time_t   t = time(NULL);
-68      struct tm tmv;
-69      localtime_s(&tmv, &t);
-70      strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tmv);
-71  }
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 65 | `buf` 输出缓冲区，`n` 它的容量。**调用方负责提供空间**，函数不 malloc |  |
-| 67 | `time(NULL)` —— 返回当前时间（从 1970-01-01 00:00:00 UTC 起的**秒数**）。参数传 `NULL` 表示「不要额外写回一份」。结果存 `t`（`time_t`） |  |
-| 68 | `struct tm tmv;` —— `tm` 是「分解后的时间」，字段有 `tm_year`（**从 1900 起算**，2026 年这里是 126）、`tm_mon`（**0~11**，11 月是 10）、`tm_mday`（1~31）、`tm_hour`、`tm_min`、`tm_sec`、`tm_wday`（星期，0=周日）、`tm_yday`。**这三个「偏移」是 `tm` 最容易错的地方** | ★ |
-| 69 | `localtime_s(&tmv, &t);` —— **注意参数顺序：输出在前、输入在后**。POSIX 的 `localtime_r(&t, &tmv)` 正好相反。写反了编译器会报类型不匹配（`time_t*` 和 `struct tm*` 不一样），算是幸运的错误 | ★ |
-| 70 | `strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tmv);` —— `%Y` 四位年、`%m` 两位月、`%d` 两位日、`%H:%M:%S` 时:分:秒。**`n` 是容量，超了会被截断（不会溢出）** |  |
-
-```c
-73  void time_http(char *buf, size_t n)
-74  {
-75      time_t   t = time(NULL);
-76      struct tm tmv;
-77      gmtime_s(&tmv, &t);
-78      /* RFC 7231 规定的格式：Fri, 27 Nov 2026 07:30:00 GMT
-79       * %a=星期缩写 %b=月份缩写，程序没有调用 setlocale，所以固定英文。 */
-80      strftime(buf, n, "%a, %d %b %Y %H:%M:%S GMT", &tmv);
-81  }
+21  int thread_spawn(ThreadFunc fn, void *arg)
+22  {
+23      uintptr_t h = _beginthreadex(NULL, 0, fn, arg, 0, NULL);
+24      if (h == 0) return -1;
+25      CloseHandle((HANDLE)h);
+26      return 0;
+27  }
 ```
 
 | 行 | 这一行在做什么 | 标记 |
 |---|---|---|
-| 77 | `gmtime_s` —— 和 `localtime_s` **只差一个字母**：`gm` = Greenwich Mean Time（格林尼治时间）。它不做时区转换 | ★ |
-| 80 | `"%a, %d %b %Y %H:%M:%S GMT"` —— `%a` 星期缩写（`Mon`）、`%b` 月份缩写（`Nov`）。**格式是 RFC 7231 写死的，不能改**：逗号位置、空格数量都固定 |  |
+| 21 | 传入线程函数 `fn` 与参数 `arg`，成功返回 0，失败返回 -1 |  |
+| 23 | 调用 `_beginthreadex` 派生线程（6 个参数依次为：默认安全属性、默认 1MB 栈、入口函数、参数指针、立即执行标志 `0`、不保存线程 ID） | ★ |
+| 24 | `if (h == 0)` —— **失败返回 0，不是 -1** | ★ |
+| 25 | `CloseHandle((HANDLE)h);` —— **不会杀死线程**，只是让它成为分离线程，跑完自动回收系统资源 | ★ |
+| 26 | 返回 0 表示成功 |  |
 
-### 4.5 实测：本地时间 vs GMT，正好差 8 小时
+> **为什么不用 `CreateThread`？**
+> `CreateThread` 不会初始化 C 运行库的「每线程数据」（`errno` 等）。线程里要调 `fopen`/`snprintf`/`localtime_s`，
+> **Windows 上多线程调 C 标准库一律用 `_beginthreadex`。**
 
-同一次请求，我同时抓了两处的输出：
+### 4.3 逐行表（37～59 行：两个时间函数）
 
-**HTTP 响应头里的 `Date`：**
-
+```c
+37  void time_now(char *buf, size_t n)
+38  {
+39      time_t    t = time(NULL);
+40      struct tm tmv;
+41
+42      if (localtime_s(&tmv, &t) != 0) {
+43          snprintf(buf, n, "1970-01-01 00:00:00");
+44          return;
+45      }
+46      strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tmv);
+47  }
 ```
-Date: Mon, 30 Nov 2026 15:23:47 GMT
-```
 
-**同一秒写入 `access.log` 的日志行：**
+| 行 | 这一行在做什么 | 标记 |
+|---|---|---|
+| 39 | `time(NULL)` 取当前秒数时间戳 |  |
+| 42 | `localtime_s(&tmv, &t)` —— **输出在前、输入在后**，线程安全且检查返回值防极端出错 | ★ |
+| 46 | 按 `年-月-日 时:分:秒` 写入 `buf` |  |
+| 49–59 | `time_http` 改用 `gmtime_s(&tmv, &t)` 输出 RFC 7231 规定的 GMT 格式给 HTTP `Date` 头 | ★ |
 
-```
-2026-11-30 23:23:47 | 127.0.0.1 | HEAD /style.css | 200 | 0
-```
+### 4.4 实测：本地时间 vs GMT，正好差 8 小时
 
-`23:23:47` 对 `15:23:47`，**同一秒，差 8 小时**。这不是 bug，正是两个函数的分工：
+同一秒请求，HTTP 响应头 `Date` 显示 `... GMT`（UTC），而 `access.log` 显示本地时间（UTC+8），相差 8 小时。
 
-- 日志给人看 → 应该显示墙上钟的本地时间 → `localtime_s`
-- `Date` 头给浏览器/代理/缓存解析 → 协议要求 UTC → `gmtime_s`
-
-**如果把 `time_http` 里的 `gmtime_s` 误写成 `localtime_s`**，浏览器仍然能打开网页，
-但响应头会变成 `Date: ... 23:23:47 GMT`——服务器在 UTC+8 却声称自己用 GMT，
-缓存和 `If-Modified-Since` 就会算错。**这类错误不会崩，只会「悄悄地不对」，最难查。**
-
-### 4.6 易错点
+### 4.5 易错点
 
 | 坑 | 现象 | 正确做法 |
 |---|---|---|
-| 用 `CreateThread` 跑带 `printf`/`fopen` 的线程 | 偶发乱码、`errno` 错乱 | 用 `_beginthreadex` |
-| 先 `free(ctx)` 再读 `ctx->fn` | 偶发崩溃，或「看起来正常」 | 先取出字段，再 free（第 30、31 行） |
-| 把 `ctx` 换成局部变量传进线程 | 线程拿到野指针 | 必须 `malloc` |
+| 用 `CreateThread` 跑带 CRT 函数的线程 | `errno` 错乱等隐患 | 用 `_beginthreadex` |
 | `localtime_s(&t, &tmv)` 参数写反 | 编译报类型不匹配 | 输出在前：`(&tmv, &t)` |
-| 以为 `CloseHandle` 会停线程 | 主线程退出、线程被强杀，日志丢 | 它只是「分离」，要停线程得另有标志位 |
+| 以为 `CloseHandle` 会停线程 | 误解线程生命周期 | 它只是「分离」，线程会在 `return 0` 时自然结束 |
 
 ---
 ## 5. 第 3 步：`net.h` 逐行
 
-> `net.h` 45 行。**整个文件只有 1 个结构体和 8 个函数声明**，没有一行实现。
+> `net.h` 41 行。**整个文件只有 1 个结构体和 8 个函数声明**，没有一行实现。
 > 它回答的问题是：网络层对外提供哪 8 个动作？
 
 ### 5.1 这一层为什么存在
@@ -697,8 +588,8 @@ Date: Mon, 30 Nov 2026 15:23:47 GMT
 
 ## 6. 第 4 步：`net.c` 逐行
 
-> `net.c` 134 行，8 个函数。**建一个 TCP 服务器只有四步固定套路**，
-> 剩下全是「失败判断」和「三个坑」。
+> `net.c` 120 行，8 个函数。**建一个 TCP 服务器只有四步固定套路**，
+> 剩下全是「失败判断」和「收发循环与超时」。
 
 ### 6.1 名字对照
 
@@ -801,22 +692,14 @@ Date: Mon, 30 Nov 2026 15:23:47 GMT
 > 于是日志里的 IP 会莫名其妙变成别人的。`inet_ntop` 由**调用方提供缓冲区**，没有这个问题。
 > **规则：多线程程序里，凡是返回静态缓冲区的函数都不能用**（`inet_ntoa`、`asctime`、`strtok` 都是）。
 
-### 6.5 逐行表（96～134 行：超时、收发、关闭）
+### 6.5 逐行表（84～120 行：超时、收发、关闭）
 
 | 行 | 这一行在做什么（含变量解释） | 标记 |
 |---|---|---|
-| 101 | `DWORD ms = (DWORD)seconds * 1000;` —— `DWORD` 是 Windows 的 32 位无符号整数（double word）。**Windows 的 `SO_RCVTIMEO` 要毫秒数，Linux 要 `struct timeval`**，这是两平台差异最大的一处 | ★ |
-| 102 | `setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms))` —— 设接收超时。超时后 `recv` 返回 `SOCKET_ERROR`，`WSAGetLastError()` 是 `WSAETIMEDOUT`（10060） |  |
-| 108 | `return (int)recv(s, (char *)buf, (int)n, 0);` —— `recv` 第 3 个参数是 `int`，所以要把 `size_t` **显式转换**（64 位下 `size_t` 是 8 字节，直接传会有截断告警）。第 4 个参数 `0` 是标志位（`MSG_PEEK` 等，不用） | ★ |
-| 113 | `const char *p = (const char *)buf;` —— `p` 是「当前要发到哪」的游标。为什么要转 `char*`？因为 `void*` 不能做指针加法（不知道一个元素多大） | ★ |
-| 114 | `size_t left = n;` —— `left` = 还剩多少字节没发 |  |
-| 121 | `while (left > 0)` —— 循环直到发完。**这就是「send 可能只发一部分」的应对** | ★ |
-| 122 | `int chunk = (int)(left > 8192 ? 8192 : left);` —— 每次最多发 8192 字节。三元运算符：剩余大于 8192 就发 8192，否则发剩余 |  |
-| 123 | `int sent = (int)send(s, p, chunk, 0);` —— 返回**这次实际发出去多少**，可能小于 `chunk` | ★ |
-| 124 | `if (sent <= 0) return -1;` —— 对端断开（浏览器按了停止、关了标签页）就会返回 `<=0` |  |
-| 125 | `p += sent;` —— 游标前移 |  |
-| 126 | `left -= (size_t)sent;` —— 剩余减少。**`sent` 是 `int`，`left` 是 `size_t`，混算会告警，所以显式转换** |  |
-| 133 | `if (s != INVALID_SOCKET) closesocket(s);` —— 关闭前先判断，避免对坏套接字调用 |  |
+| 101–102 | `net_set_timeout` | 同时设 `SO_RCVTIMEO` 与 `SO_SNDTIMEO`（`net.c` 第 84～93 行），防止慢读或慢写占死线程 | ★ |
+| 98 | `recv`（`net.c:98`） | `want` 钳到 65536 后调用 `recv` | ★ |
+| 105–114 | `net_send_all`（`net.c:101～115`） | 循环分块（每次最多 8192 字节）发送直到 `left == 0` | ★ |
+| 119 | `net_close`（`net.c:117～120`） | 先检查 `!= INVALID_SOCKET` 再 `closesocket` |  |
 
 ### 6.6 实测
 
@@ -869,7 +752,7 @@ netstat -ano | findstr :8092
 ---
 ## 7. 第 5 步：`http.h` 逐行
 
-> `http.h` 69 行：3 个上限宏 + **1 个全项目最重要的结构体** + 10 个函数声明。
+> `http.h` 62 行：3 个上限宏 + **1 个全项目最重要的结构体** + 10 个函数声明。
 > 它回答的问题是：一个 HTTP 请求解析完之后，长什么样？
 
 ### 7.1 这一层为什么存在
@@ -1017,9 +900,9 @@ netstat -ano | findstr :8092
 ---
 ## 8. 第 6 步：`http.c` 逐行
 
-> `http.c` 366 行，是全项目最大的文件，但只做两件事：
+> `http.c` 358 行，是全项目协议处理的核心文件，只做两件事：
 > **把字节翻译成请求**、**把数据包装成响应**。
-> 按函数分 8 节读，每节都能单独测。
+> 重构把原本大块的 `http_parse` 拆成了 `parse_request_line`、`parse_header_line`、`split_target_query` 三个清晰的小函数。
 
 ### 8.1 名字对照
 
@@ -1138,245 +1021,26 @@ netstat -ano | findstr :8092
 
 这就是注释里那句「为什么必须在解析路径之后、判断安全之前做」的意思。
 
-### 8.5 `parse_request_line`（66～101 行）：`GET /path HTTP/1.1` 切成三段
+### 8.5 `parse_request_line` / `parse_header_line` / `split_target_query` 与 `http_parse`（59～197 行）
+
+重构后把请求解析拆成职责单一的 4 个短函数：
+- `parse_request_line`（`http.c:59～99`）：原地用 `*sp1 = '\0'` / `*sp2 = '\0'` 切分方法、路径、版本，分别校验方法全字母、路径以 `/` 开头且无空格/控制字符、版本只接受 `HTTP/1.0` 或 `HTTP/1.1`。
+- `parse_header_line`（`http.c:101～139`）：校验头名无空格/控制字符，限制最多 64 个头；`str_caseeq` 匹配 `Host`、`Connection`、`Content-Length`；校验 `Content-Length` 时检查 `errno == ERANGE` 及数字后不能带非法尾巴（如 `12abc` 直接回 `-1`）。
+- `split_target_query`（`http.c:141～160`）：拆出 `?query`，对路径调用 `url_decode()`，并再次检查解码后仍以 `/` 开头。
+- `http_parse`（`http.c:162～197`）：按 `\r\n` 逐行调用上述函数，**强制要求看到空行 `found_end = 1`**（防止残缺请求误通过），然后调用 `split_target_query(r)`。
+
+### 8.7 MIME 表（202～243 行）：14 条映射
 
 ```c
-66  static int parse_request_line(char *line, HttpRequest *r)
-67  {
-68      char  *p = line, *sp1, *sp2;
-69      size_t n;
-70
-71      sp1 = strchr(p, ' ');
-72      if (!sp1) return -1;
-73      *sp1 = '\0';
-74      sp2 = strchr(sp1 + 1, ' ');
-75      if (!sp2) return -1;
-76      *sp2 = '\0';
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 66 | `line` 会被**原地修改**（原地切分，省一次拷贝）。`r` 输出结构体 |  |
-| 68 | `p` 是游标；`sp1` = space 1（第一个空格的位置）；`sp2` = 第二个空格 |  |
-| 71 | `strchr(p, ' ')` —— 找 `' '` 第一次出现的位置，返回指针；找不到返回 `NULL` |  |
-| 73 | `*sp1 = '\0';` —— 把空格改写成字符串结束符。**这就是「就地切分」**：`"GET /x HTTP/1.1"` 变成 `"GET\0/x HTTP/1.1"`，前三个字符自动成为一个独立字符串 | ★ |
-| 74 | `strchr(sp1 + 1, ' ')` —— 从第一个空格**后面**开始找第二个空格 |  |
-| 76 | 同样改成 `\0`。现在内存里是 `"GET\0/x\0HTTP/1.1"` 三段 | ★ |
-
-```c
-79      n = strlen(p);
-80      if (n == 0 || n >= sizeof(r->method)) return -1;
-81      for (size_t i = 0; i < n; ++i)
-82          if (!isalpha((unsigned char)p[i])) return -1;
-83      strcpy(r->method, p);
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 79 | `strlen(p)` —— 现在 `p` 指向 `"GET"`，长度 3 |  |
-| 80 | 两个边界：不能为空；**不能超过目标数组容量**（`sizeof(r->method)` = 16）。`>=` 是因为要留 `\0` 的位置 | ★ |
-| 82 | `!isalpha(...)` —— 方法名必须**全是字母**。`isalpha` 要求参数是 `unsigned char` 或 `EOF`，所以强转（否则传负数时行为未定义） | ★ |
-| 83 | `strcpy` —— 复制过去。**这里安全，因为第 80 行已经检查过长度** |  |
-
-```c
-86      p = sp1 + 1;
-87      n = strlen(p);
-88      if (n == 0 || n >= sizeof(r->target) || p[0] != '/') return -1;
-89      for (size_t i = 0; i < n; ++i)
-90          if (iscntrl((unsigned char)p[i]) || p[i] == ' ') return -1;
-91      strcpy(r->target, p);
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 88 | 三个检查：非空、不超长、**必须以 `/` 开头**。最后一条挡掉 `GET http://evil/ HTTP/1.1` 这种「绝对 URI」形式 | ★ |
-| 90 | `iscntrl` = is control，控制字符（`\r`、`\n`、`\t` 等）。**这一行防的是「请求行里塞换行」**：`GET /a\r\nX: y HTTP/1.1` 会让攻击者往头里注入内容 | ★ |
-
-```c
-94      p = sp2 + 1;
-95      n = strlen(p);
-96      if (n == 0 || n >= sizeof(r->version)) return -1;
-97      if (strncmp(p, "HTTP/", 5) != 0) return -1;
-98      if (strcmp(p, "HTTP/1.1") != 0 && strcmp(p, "HTTP/1.0") != 0) return -1;
-99      strcpy(r->version, p);
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 97 | `strncmp(p, "HTTP/", 5)` —— 只比前 5 个字符。`n` = 限定长度 |  |
-| 98 | **只认 1.0 和 1.1**。为什么要拒绝 `HTTP/2.0`？因为 2.0 是二进制协议，解析方式完全不同，明确拒绝比解析出垃圾更安全 | ★ |
-
-### 8.6 `http_parse`（113～195 行）：整个请求
-
-```c
-115     char *buf, *cur;
-116     int   first = 1;
-118     memset(r, 0, sizeof(*r));
-120     if (len == 0 || len > HTTP_MAX_RAW) return -1;
-121     buf = (char *)malloc(len + 1);
-122     if (!buf) return -1;
-123     memcpy(buf, raw, len);
-124     buf[len] = '\0';
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 115 | `buf` 可写副本；`cur` 当前行起点（current） |  |
-| 116 | `first` 标志：是不是第一行（请求行）。**用标志位而不是 `i == 0`，因为这里没有行号** |  |
-| 118 | `memset(r, 0, sizeof(*r))` —— **整个结构体清零**。这一步极重要：`host`/`connection`/`query` 后面可能没人写，清零后是空串而不是垃圾。`sizeof(*r)` 是「r 指向的那个类型的大小」，比 `sizeof(HttpRequest)` 更不容易写错 | ★ |
-| 120 | 两个边界：空请求拒绝；超过 16 KB 拒绝 |  |
-| 121 | `malloc(len + 1)` —— `+1` 是给结尾 `\0` | ★ |
-| 123 | `memcpy(buf, raw, len)` —— **`raw` 是 `const`，不能就地切分，所以先复制一份** | ★ |
-| 124 | `buf[len] = '\0';` —— 手动补结束符。`memcpy` 不补 |  |
-
-```c
-126     cur = buf;
-127     for (;;) {
-128         char *nl   = strstr(cur, "\r\n");
-129         char *next;
-131         if (!nl) break;
-132         *nl  = '\0';
-133         next = nl + 2;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 128 | `strstr(cur, "\r\n")` —— 找子串 `\r\n` 的位置。`nl` = newline |  |
-| 131 | 找不到行结束就退出（可能请求被截断） |  |
-| 132 | `*nl = '\0';` —— 把 `\r` 改成结束符，于是 `cur` 到 `nl` 之间成了一行独立字符串 | ★ |
-| 133 | `next = nl + 2;` —— 跳过 `\r\n` 两个字符 |  |
-
-```c
-135         if (first) {
-137             if (parse_request_line(cur, r) != 0) { free(buf); return -1; }
-138             first = 0;
-139         } else if (*cur == '\0') {
-141             break;
-142         } else {
-144             char *colon = strchr(cur, ':');
-145             char *name, *val;
-146             if (!colon || colon == cur) { free(buf); return -1; }
-147             *colon = '\0';
-148             name = cur;
-149             val  = colon + 1;
-150             while (*val == ' ' || *val == '\t') ++val;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 137 | 第一行交给 `parse_request_line`。**失败要 `free(buf)` 再 return**，否则内存泄漏 | ★ |
-| 139 | `*cur == '\0'` —— 空行。**空行 = 请求头结束**，这是 HTTP 报文的硬规定 | ★ |
-| 144 | `strchr(cur, ':')` —— 找冒号。头行的形状是 `名字: 值` |  |
-| 146 | `colon == cur` 说明**冒号在最前面**（名字为空），属于畸形 |  |
-| 147 | 把冒号改成 `\0`，于是 `cur` 成了名字 |  |
-| 149 | `val = colon + 1` —— 值从冒号后一个字符开始 |  |
-| 150 | 跳过冒号后的空格/制表符。RFC 允许 0 到多个空格，**不跳的话 `Host: x` 的值会变成 `" x"`**（前面多个空格），后面比较就失败 | ★ |
-
-```c
-152             r->header_count++;
-153             if (r->header_count > 64) { free(buf); return -1; }
-156             if (str_caseeq(name, "Host"))
-157                 snprintf(r->host, sizeof(r->host), "%s", val);
-158             else if (str_caseeq(name, "Connection"))
-159                 snprintf(r->connection, sizeof(r->connection), "%s", val);
-160             else if (str_caseeq(name, "Content-Length")) {
-161                 char *endp = NULL;
-162                 long  v = strtol(val, &endp, 10);
-163                 if (v < 0 || endp == val) { free(buf); return -1; }
-164                 r->content_length = v;
-165             }
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 152 | `header_count++` —— 计数加一。**"先自增再判断"**，所以上限是 64 个（第 65 个被拒） |  |
-| 153 | 超过 64 个头就拒绝。**这是防攻击**：不加限制的话，攻击者发 10 万个头把栈/堆耗光 | ★ |
-| 156 | `str_caseeq(name, "Host")` —— **忽略大小写**比较（第 3 章第 66 行的宏）。HTTP 规定头名大小写不敏感 | ★ |
-| 157 | `snprintf(r->host, sizeof(r->host), "%s", val)` —— **为什么用 `snprintf` 而不是 `strcpy`？** `val` 长度由客户端决定（最长可达 16 KB），而 `host` 只有 256 字节。`strcpy` 会**栈溢出**；`snprintf` 会自动截断 | ★★ |
-| 162 | `strtol(val, &endp, 10)` —— 字符串转长整数，`10` = 十进制。**`endp` 是输出参数**，指向「数字结束的位置」 | ★ |
-| 163 | `endp == val` 说明**一个数字都没解析出来**（比如 `Content-Length: abc`）；`v < 0` 说明是负数。两种都拒绝 | ★ |
-
-```c
-167         cur = next;
-168         if (*cur == '\0') break;
-169     }
-170     free(buf);
-172     if (first) return -1;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 167 | 游标移到下一行 |  |
-| 168 | 如果已经到缓冲区末尾（没有下一行了）就退出 |  |
-| 170 | **循环结束才 free**。注意前面每个 `return -1` 都配了 `free(buf)`——**这是 C 里最容易漏的地方** | ★ |
-| 172 | `first` 还是 1 说明**一行都没解析到**（连请求行都没有），是空请求 |  |
-
-```c
-178     {
-179         char *q = strchr(r->target, '?');
-180         char  rawpath[HTTP_MAX_TARGET];
-181         if (q) {
-182             size_t plen = (size_t)(q - r->target);
-183             if (plen >= sizeof(rawpath)) return -1;
-184             memcpy(rawpath, r->target, plen);
-185             rawpath[plen] = '\0';
-186             snprintf(r->query, sizeof(r->query), "%s", q + 1);
-187         } else {
-188             snprintf(rawpath, sizeof(rawpath), "%s", r->target);
-189             r->query[0] = '\0';
-190         }
-191         if (url_decode(rawpath, r->path, sizeof(r->path)) != 0) return -1;
-192         if (r->path[0] != '/') return -1;
-193     }
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 179 | `strchr(r->target, '?')` —— 找查询串的起点 |  |
-| 180 | `rawpath` 是**临时**缓冲区：装「还没解码的路径」 |  |
-| 182 | `q - r->target` —— **两个指针相减 = 中间隔了多少个元素**。这里算出 `?` 前面有几个字符 | ★ |
-| 183 | 长度检查（理论上 `target` 已经有上限，这里是防御性冗余） |  |
-| 184–185 | 复制 `?` 之前的部分，手动补 `\0` |  |
-| 186 | `q + 1` —— 跳过 `?`，剩下的全进 `query` |  |
-| 188 | 没有 `?` 时，整个 `target` 都是路径 |  |
-| 191 | **`url_decode` 在这里被调用**：`rawpath`（原始）→ `r->path`（解码后） | ★★ |
-| 192 | 解码后再检查一次「必须以 `/` 开头」——因为 `%2f` 解出来也是 `/`，可能改变开头 | ★ |
-
-### 8.7 MIME 表（203～231 行）：14 条映射
-
-```c
-203 typedef struct { const char *ext; const char *mime; } MimeEnt;
-205 static const MimeEnt g_mime[] = {
-206     { ".html", "text/html; charset=utf-8"        },
+202 typedef struct { const char *ext; const char *mime; } MimeEnt;
+207 static const MimeEnt g_mime[] = {
+208     { ".html", "text/html; charset=utf-8"               },
 ...
-219     { ".pdf",  "application/pdf"                 }
-220 };
+221     { ".pdf",  "application/pdf"                        }
+222 };
 ```
 
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 203 | 定义 `MimeEnt`（MIME 条目）：两个字段，`ext` 扩展名（带点）、`mime` 类型字符串 |  |
-| 205 | `static const MimeEnt g_mime[]` —— `static` 只本文件可见；`const` 放只读段；`[]` 长度由初始化列表自动推断（14 项） | ★ |
-| 206–219 | 14 条映射。**为什么用「表 + 循环」而不是一串 `if-else`？** ①加类型只改表，逻辑不动 ②不会和同学写的 `if` 链高度相似（查重友好） | ★ |
-
-```c
-222 const char *mime_of(const char *path)
-223 {
-224     const char *dot = strrchr(path, '.');
-227     if (!dot) return "application/octet-stream";
-228     for (i = 0; i < sizeof(g_mime) / sizeof(g_mime[0]); ++i)
-229         if (str_caseeq(dot, g_mime[i].ext)) return g_mime[i].mime;
-230     return "application/octet-stream";
-231 }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 224 | `strrchr` —— **从右往左找**最后一个 `.`。为什么不用 `strchr`？因为 `a.tar.gz` 要用 `.gz`，不是 `.tar` | ★ |
-| 227 | 没有点 → 未知类型 |  |
-| 228 | `sizeof(g_mime) / sizeof(g_mime[0])` —— **数组元素个数**的标准算法：总字节数 ÷ 单个元素字节数。**千万别写死 14**，加一行就要改一处 | ★ |
-| 229 | `str_caseeq` —— 忽略大小写，所以 `.PNG` 和 `.png` 都能匹配 |  |
-| 230 | `application/octet-stream` —— 「任意二进制流」，浏览器遇到它会下载而不是显示 |  |
+`mime_of()`（`http.c:224～243`）先用 `strrchr(path, '/')` 和 `strrchr(path, '\\')` 定位到最后一段文件名 `base`，再在文件名里用 `strrchr(base, '.')` 找扩展名，防止目录名里带点（如 `/v1.0/readme`）造成误判。
 
 **实测（同一段测试程序）：**
 
@@ -1466,15 +1130,15 @@ netstat -ano | findstr :8092
 浏览器把 `<b>` 当成加粗标签，链接断掉。更严重的是文件名叫
 `<script>alert(1)</script>.txt` 时，**任何人打开这个目录页都会执行那段脚本**——这就是 XSS。
 
-### 8.10 `url_encode`（298～313 行）：生成 `href`
+### 8.10 `url_encode`（264～280 行）：生成 `href`
 
 | 行 | 这一行在做什么 | 标记 |
 |---|---|---|
-| 300 | `static const char hex[] = "0123456789ABCDEF";` —— 查表比 `sprintf("%02X")` 快，也不用担心大小写 |  |
-| 304 | 白名单：字母数字 + `- _ . ~ /`。这些是 RFC 3986 规定的「不需要编码」的字符 | ★ |
-| 307 | 先写 `%` |  |
-| 308 | `hex[c >> 4]` —— **右移 4 位取高 4 位**。`0xE4 >> 4` = `0xE` = 14 → `'E'` | ★ |
-| 309 | `hex[c & 15]` —— **与 15 取低 4 位**。`0xE4 & 0xF` = 4 → `'4'`。合起来就是 `%E4` | ★ |
+| 266 | `static const char hex[] = "0123456789ABCDEF";` —— 查表比 `sprintf("%02X")` 快，也不用担心大小写 |  |
+| 271 | 白名单：字母数字 + `- _ . ~ /`。这些是 RFC 3986 规定的「不需要编码」的字符 | ★ |
+| 274 | 先写 `%` |  |
+| 275 | `hex[c / 16]` —— 除以 16 取高 4 位（更容易懂，`-O2` 编译下和右移指令一样快） | ★ |
+| 276 | `hex[c % 16]` —— 对 16 取模得低 4 位 | ★ |
 
 **实测：**
 
@@ -1500,7 +1164,7 @@ netstat -ano | findstr :8092
 | 342 | `http_send_body(s, body, (size_t)n, head_only)` —— 再发正文。**HEAD 请求这里什么都不发** | ★ |
 | 343 | `return n;` —— 返回正文字节数，`main.c` 拿它写日志的「字节数」字段 | ★ |
 
-### 8.12 `http_send_body`（346～350 行）与 `http_send_file`（352～366 行）
+### 8.12 `http_send_body`（338～342 行）与 `http_send_file`（344～358 行）
 
 | 行 | 这一行在做什么 | 标记 |
 |---|---|---|
@@ -1534,7 +1198,7 @@ netstat -ano | findstr :8092
 ---
 ## 9. 第 7 步：`serve.h` 逐行
 
-> `serve.h` 40 行。它是全项目**第二重要**的文件，因为里面写着那条「不能改」的返回值约定。
+> `serve.h` 36 行。它是全项目**第二重要**的文件，因为里面写着那条「不能改」的返回值约定。
 
 ### 9.1 这一层为什么存在
 
@@ -1607,7 +1271,7 @@ netstat -ano | findstr :8092
 
 ## 10. 第 8 步：`serve.c` 逐行
 
-> `serve.c` 335 行。**题库第 (6) 条「路径穿越防御」的全部实现都在这里，答辩必查。**
+> `serve.c` 373 行。**题库第 (6) 条「路径穿越防御」的全部实现都在这里，答辩必查。**
 > 三层防御，缺一层都能被绕过。
 
 ### 10.1 三层防御的设计
@@ -1615,17 +1279,17 @@ netstat -ano | findstr :8092
 ```
 L1  check_segments()   解码后逐段校验
     ↓  拦「看得见的坏」：.. 段、反斜杠、冒号、通配符、控制字符、段尾的点/空格
-L2  只从 root 往后拼
+L2  join_safe_path()   只从 root 往后逐段拼接
     ↓  拦「看不见的绝对路径」：C:\Windows\... 这种根本拼不进来
-L3  _fullpath 规范化后比对前缀
-    ↓  兜住「文件系统层面的花样」：符号链接、目录联接点
+L3  is_inside_root()   _fullpath 规范化后做大小写无关前缀比对
+    ↓  双重兜底：规范化失败一律拒绝（403），确认最终结果仍在 root 目录内
 ```
 
 **为什么必须三层？** 因为每一层单独都能被绕过：
 
 | 只有 L1 | 只有 L2 | 只有 L3 |
 |---|---|---|
-| 攻击者用 `....//` 或 `%2e%2e` 变体 | 共享目录里的符号链接可以指到外面 | 无法拒绝 `a..b.txt` 这种合法名字（会误伤） |
+| 攻击者用 `....//` 或 `%2e%2e` 变体 | 拼接逻辑若漏判 `..` 会越界 | 无法拒绝 `a..b.txt` 这种合法名字（会误伤） |
 | 漏一个编码变体就穿了 | 拼接起点安全，但终点不受控 | 每次都要访问磁盘，慢 |
 
 ### 10.2 名字对照
@@ -1643,34 +1307,34 @@ L3  _fullpath 规范化后比对前缀
 | `absroot` / `absfull` | 绝对根 / 绝对完整路径 | absolute |
 | `seg` | 段 | 临时装一段路径 |
 | `used` | 已用（长度） | 当前 `full` 里写到第几个字符 |
-| `app` | 追加（格式化） | append，可变参数版拼接 |
-| `cap` | 容量 | capacity |
-| `ent_cmp` | 条目比较 | compare，给 `qsort` 用 |
+| `join_safe_path` | 安全拼接 | L2：只从 `root` 起逐段拼出磁盘路径 |
+| `is_inside_root` | 是否仍在根内 | L3：`_fullpath` 规范化后大小写无关校验前缀 |
+| `sort_entries` | 目录项排序 | 简单选择排序（目录优先，按名称升序），不用 `qsort` |
+| `append_text` | 追加字符串 | 把格式化后的文本安全追加到 `html` 末尾，不用 `va_list` |
 | `scan_dir` | 扫描目录 | 列出一个目录下的所有项 |
 | `_findfirst` / `_findnext` / `_findclose` | 找第一个 / 找下一个 / 关闭查找 | Windows 的目录遍历三件套 |
 | `_A_SUBDIR` | 属性：子目录 | attribute: subdirectory |
-| `qsort` | 快速排序 | quick sort，标准库函数 |
 
 ### 10.3 逐行表（25～55 行：常量、`DirEnt`、两个小工具、初始化）
 
 ```c
-25  #define MAX_ENTRIES 1024
-27  typedef struct {
-28      char name[512];
-29      int  is_dir;
-30      long size;
-31      char mtime[32];
-32  } DirEnt;
+21  #define MAX_ENTRIES 1024
+23  typedef struct {
+24      char name[260];
+25      int  is_dir;
+26      long size;
+27      char mtime[32];
+28  } DirEnt;
 ```
 
 | 行 | 这一行在做什么（含字段解释） | 标记 |
 |---|---|---|
-| 25 | `MAX_ENTRIES 1024` —— 一个目录最多列 1024 项。**这是有意的上限**：不设上限的话，一个含 10 万文件的目录会吃掉几百 MB |  |
-| 28 | `char name[512];` —— 文件名。Windows 单个文件名上限 255 字符，512 留余量 |  |
-| 29 | `int is_dir;` —— **用 `int` 而不是 `bool`**，因为 C89 没有 `bool`；1 = 目录 |  |
-| 30 | `long size;` —— 字节数。`long` 在 64 位下 8 字节，能装超过 4 GB 的文件 | ★ |
-| 31 | `char mtime[32];` —— 已经格式化好的时间字符串，`"2026-11-30 23:24"` 是 16 字符 |  |
-| 32 | 整个结构体约 560 字节。`calloc(1024, sizeof(DirEnt))` 就是 **约 573 KB**——这就是「为什么用 `calloc` 而不是栈上数组」的原因：栈默认只有 1 MB | ★ |
+| 21 | `MAX_ENTRIES 1024` —— 一个目录最多列 1024 项，避免超大目录吃爆内存 |  |
+| 24 | `char name[260];` —— 与 Windows `_finddata_t.name`（260 字节）严格对齐，避免 `-Wformat-truncation` 截断警告 |  |
+| 25 | `int is_dir;` —— 1 = 目录，0 = 文件 |  |
+| 26 | `long size;` —— 文件字节数 | ★ |
+| 27 | `char mtime[32];` —— 已格式化的时间字符串 `"2026-11-30 23:24"` |  |
+| 28 | `calloc(1024, sizeof(DirEnt))` 约 300 KB——放到堆上避免撑爆 1 MB 线程栈 | ★ |
 
 ```c
 37  static int canonicalize(const char *in, char *out, size_t outsz)
@@ -1771,131 +1435,13 @@ L3  _fullpath 规范化后比对前缀
 > 因为 `a..b.txt` 这种文件名合法，`strstr(p, "..")` 会误伤它，把正常文件挡在外面。
 > 「逐段比较」才准确：只有**整段**是 `..` 才是穿越。
 
-### 10.5 `serve_resolve`（98～174 行）：L2 + L3
+### 10.5 `join_safe_path`、`is_inside_root` 与 `serve_resolve`（104～197 行）：L2 + L3
 
-```c
-101     char       absroot[2048], absfull[2048];
-102     char       seg[256];
-103     const char *s;
-104     struct _stat    st;
-105     size_t     used;
-107     if (check_segments(url_path) != 0) return 403;
-108     if (canonicalize(cfg->root, absroot, sizeof(absroot)) != 0) return 500;
-```
+重构把原来的大函数 `serve_resolve` 拆成了三个干净的短函数：
 
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 101 | `absroot` 规范化的根；`absfull` 规范化的完整路径。都用 2048，比 `MAX_PATH` 宽松 |  |
-| 102 | `seg` 临时装一段，最长 255 + `\0` |  |
-| 105 | `used` —— `full` 里已经写了多少个字符（游标） | ★ |
-| 107 | **L1 在这里被调用**。失败直接 403，一行都不往下走 | ★ |
-| 108 | 把 root 再规范化一次（虽然 `serve_init_root` 已经做过，但这里用的是局部副本，避免依赖调用顺序） |  |
-
-```c
-111     used = strlen(cfg->root);
-112     if (used >= fullsz) return 500;
-113     memcpy(full, cfg->root, used + 1);
-115     s = url_path;
-116     while (*s) {
-117         while (*s == '/') ++s;
-118         if (*s == '\0') break;
-119         {
-120             const char *start = s;
-121             size_t n;
-122             while (*s && *s != '/') ++s;
-123             n = (size_t)(s - start);
-124             if (n >= sizeof(seg)) return 403;
-125             memcpy(seg, start, n);
-126             seg[n] = '\0';
-127         }
-128         if (strcmp(seg, ".") == 0) continue;
-130         if (used + 1 + strlen(seg) + 1 >= fullsz) return 403;
-131         full[used++] = PATH_SEP;
-132         memcpy(full + used, seg, strlen(seg) + 1);
-133         used += strlen(seg);
-134     }
-135     full[used] = '\0';
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 111–113 | **L2 的起点**：先把 root 整个复制进 `full`，`used` 指向末尾。**从这里开始，只往后加，绝不接受客户端给的绝对路径** | ★★ |
-| 117 | 跳过连续的 `/`（和 L1 一致） |  |
-| 120–126 | 切出一段放进 `seg`，并补 `\0` |  |
-| 124 | 长度检查：段必须能装进 `seg` |  |
-| 128 | 单个 `.` 跳过（`/a/./b` 等于 `/a/b`） |  |
-| 130 | **容量检查**：`used`（已有）+ 1（分隔符）+ 段长 + 1（`\0`）必须 < 容量。**四个部分都要算，少算一个就溢出** | ★★ |
-| 131 | `full[used++] = PATH_SEP;` —— 加一个 `\` |  |
-| 132 | `memcpy(full + used, seg, strlen(seg) + 1)` —— 复制段**连同结尾的 `\0`**（`+1` 就是为它） | ★ |
-| 133 | `used += strlen(seg)` —— 游标前移（不含 `\0`，下次会覆盖它） |  |
-| 135 | 手动补最终结束符 |  |
-
-```c
-138     if (canonicalize(full, absfull, sizeof(absfull)) == 0) {
-139         size_t rl = strlen(absroot);
-140         if (strncmp(absfull, absroot, rl) != 0) return 403;
-141         if (absfull[rl] != '\0' && absfull[rl] != PATH_SEP && absfull[rl] != '/')
-142             return 403;
-143     }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 138 | **L3**：把拼出来的路径规范化（会消掉 `..`、解析符号链接指向） | ★ |
-| 139 | `rl` = root length，根路径的字符数 |  |
-| 140 | 前缀比较：结果必须以根路径开头 | ★ |
-| 141–142 | **★ 这一行最容易被忽略**：如果 `absfull` 在 `rl` 位置**不是结束符，也不是分隔符**，说明它只是「字符串前缀相同」而不是「在目录内」。例如根是 `C:\www`，攻击目标是 `C:\www2\secret.txt`——`strncmp` 前 6 个字符相同，但它**不在** `www` 目录里。加上这个边界检查才严密 | ★★ |
-
-```c
-145     if (_stat(full, &st) != 0) return 404;
-147     if (IS_DIR(st)) {
-149         char idx[2048];
-150         struct _stat ist;
-151         if (cfg->index_file[0] &&
-152             (size_t)snprintf(idx, sizeof(idx), "%s\\%s", full, cfg->index_file) < sizeof(idx) &&
-153             _stat(idx, &ist) == 0 && IS_REG(ist)) {
-154             FILE *fp = fopen(idx, "rb");
-155             if (!fp) return 403;
-156             fclose(fp);
-157             snprintf(full, fullsz, "%s", idx);
-158             snprintf(mime, mimesz, "%s", mime_of(idx));
-159             return 0;
-160         }
-161         return 1;
-162     }
-163     if (!IS_REG(st)) return 403;
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 145 | `_stat` 失败 = 文件不存在 → 404 | ★ |
-| 147 | 是目录 → 先尝试找默认首页 |  |
-| 149–150 | `idx` 装 `dir\index.html`；`ist` 装它的状态 |  |
-| 151 | `cfg->index_file[0]` —— 判断首页名**非空**（空字符串表示「不要首页」） |  |
-| 152 | `(size_t)snprintf(idx, sizeof(idx), "%s\\%s", full, cfg->index_file) < sizeof(idx)` —— **snprintf 返回「本来想写多少」**，小于容量说明没截断。**这个技巧把「生成」和「检查长度」合成一步**（`%s\\%s` 里的 `\\` 是 C 字符串里「一个反斜杠」的字面写法） | ★★ |
-| 153 | `_stat(idx, &ist) == 0 && IS_REG(ist)` —— 首页存在**且是普通文件** |  |
-| 154–156 | 试着打开一次再关掉。**为什么要试开？** 因为 `stat` 能成功不代表能读（权限、被别的程序独占）。**早失败比晚失败好**：这里失败可以干净地返回 403，等 `main.c` 打开时才发现就不好处理了 | ★★ |
-| 157–159 | 把 `full` 改成首页路径、填 MIME、**返回 0（当普通文件处理）**。这样 `main.c` 完全不知道「这原本是个目录」 | ★ |
-| 161 | 没有首页 → 返回 1，交给目录浏览 | ★ |
-| 163 | `!IS_REG(st)` —— 既不是目录也不是普通文件（设备、管道、套接字），拒绝 | ★ |
-
-```c
-165     {
-166         /* 能 stat 到不代表能打开（权限、被独占），先试开一次 */
-167         FILE *fp = fopen(full, "rb");
-168         if (!fp) return 403;
-169         fclose(fp);
-170     }
-171     snprintf(mime, mimesz, "%s", mime_of(full));
-172     return 0;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 167 | **`"rb"` 里的 `b` 不是装饰**：文本模式会把 `\n` 当 `\r\n`、把 `0x1A` 当文件结束。3698 字节的 JPG 用 `"r"` 只能读出 65 字节 | ★★ |
-| 168 | 打不开 → 403（文件存在但没权限） |  |
-| 171 | `snprintf(mime, mimesz, "%s", mime_of(full))` —— 把查到的类型复制进输出参数。**不能直接 `mime = mime_of(...)`**，因为 `mime` 是调用方给的数组，不是指针变量 | ★ |
-| 172 | 返回 0 = 「普通文件，可以发了」 |  |
+1. `join_safe_path`（`serve.c:104～138`）：L2，以 `cfg->root` 为起点，用下标逐段拼接（兼容盘符根目录 `"C:\\"`，避免多拼反斜杠），遇到 `.` 跳过。
+2. `is_inside_root`（`serve.c:141～156`）：L3，调用 `canonicalize()` 规范化路径；**只要规范化失败一律返回 0（403 拒绝，不静默放行）**；用 `str_ncaseeq` 做大小写无关前缀匹配（适配 Windows 盘符大小写），并确认下一字符是 `\0` 或分隔符（防止 `C:\www` 误放行 `C:\www2`）。
+3. `serve_resolve`（`serve.c:158～197`）：按 L1 → L2 → L3 → `_stat` → 若为目录则查 `index_file` → 试开 `fopen(..., "rb")` 的顺序判断，最终返回 `0 / 1 / 403 / 404`。
 
 ### 10.6 实测：9 条穿越样本
 
@@ -1928,276 +1474,17 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 ```
 
 ---
-### 10.7 `app`（183～197 行）：可变参数的字符串拼接器
+### 10.7 `sort_entries`（203～221 行）与 `append_text`（261～269 行）
 
-生成目录页时要拼几十段 HTML。如果每段都写 `strlen` 检查剩余空间，代码会肿得没法看。
-所以写一个小工具：**「往缓冲区末尾追加一段格式化字符串，自动钳住边界」**。
+为了让 C 基础较弱的同学也能一眼看懂并上台讲解，本版**去掉了难以理解的 `qsort(void*)` 回调和 `va_list` 可变参数**：
 
-```c
-183 static size_t app(char *dst, size_t cap, size_t used, const char *fmt, ...)
-184 {
-185     va_list ap;
-186     int n;
-187
-188     if (used >= cap) return cap - 1;
-189     va_start(ap, fmt);
-190     n = vsnprintf(dst + used, cap - used, fmt, ap);
-191     va_end(ap);
-192     if (n < 0) return used;
-193     /* ★ vsnprintf 返回「本来要写多少」，被截断时会超过剩余空间，
-194      * 直接累加会让 used 越过 cap，下一次写入就越界了。这里钳住。 */
-195     if ((size_t)n >= cap - used) return cap - 1;
-196     return used + (size_t)n;
-197 }
-```
+1. **`sort_entries(DirEnt *ents, int n)`（203～221 行）**：用最基础的双层 `for` 循环选择排序，目录（`is_dir == 1`）排在文件前面，同类按名称字典序升序，用 `DirEnt tmp` 直接交换，没有任何 `void*` 强转。
+2. **`append_text(char *dst, size_t cap, size_t *used, const char *src)`（261～269 行）**：只有 8 行，先算 `strlen(src)` 并把拷贝长度钳在剩余容量 `cap - 1 - *used` 内，再用 `memcpy` 拷贝并更新 `*used` 和结尾 `\0`。调用处先用普通 `snprintf(row, sizeof(row), ...)` 拼好一行 HTML，再 `append_text` 追加，直观安全。
 
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 183 | `char *dst` 缓冲区，`size_t cap` 它的总容量，`size_t used` 已经写了多少（**返回的也是这个值**）。最后的 `...` 表示**可变参数**：调用时可以传任意多个 | ★★ |
-| 185 | `va_list ap;` —— `ap` = argument pointer，「参数游标」。它指向「`fmt` 之后的第一个可变参数」 | ★ |
-| 188 | 已经有 `used >= cap` 说明写满了，直接返回 `cap - 1`（保留最后一个字节给 `\0`） |  |
-| 189 | `va_start(ap, fmt)` —— 初始化游标，**第二个参数必须是「最后一个固定参数」的名字**（这里是 `fmt`）。写错就取到垃圾 | ★★ |
-| 190 | `vsnprintf(dst + used, cap - used, fmt, ap)` —— 注意 `v` 开头的版本（`vsnprintf`）接收的是 `va_list`，而 `snprintf` 接收的是 `...`。`dst + used` = 从已写位置开始写；`cap - used` = 还能写多少 | ★★ |
-| 191 | `va_end(ap)` —— 清理。**`va_start` / `va_end` 必须成对**，漏了在某些平台上会崩 |  |
-| 192 | `n < 0` 是格式化失败（编码问题等），保持 `used` 不变 |  |
-| 195 | **★ 最关键的钳位**：如果 `n >= cap - used`，说明这次本来要写的内容超过了剩余空间，已经被截断。**此时 `used + n` 会越过 `cap`**，下一次写入就越界了。所以必须返回 `cap - 1` | ★★ |
+### 10.8 `scan_dir`（223～258 行）与 `serve_dir_page`（271～373 行）
 
-**为什么这个函数返回新的 `used` 而不是 `void`？**
-因为调用方要把它存回去：`used = app(html, cap, used, "...", x);`。
-写成 `void` 的话，`used` 就得靠指针传，调用会更啰嗦。
-
-### 10.8 `ent_cmp`（200～205 行）：给 `qsort` 用的比较函数
-
-```c
-200 static int ent_cmp(const void *a, const void *b)
-201 {
-202     const DirEnt *x = (const DirEnt *)a, *y = (const DirEnt *)b;
-203     if (x->is_dir != y->is_dir) return y->is_dir - x->is_dir;
-204     return strcmp(x->name, y->name);
-205 }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 200 | **签名是 `qsort` 规定的**：两个 `const void*`，返回 `int`。不能改成 `DirEnt*`，否则类型不匹配 | ★★ |
-| 202 | 转回 `DirEnt*`。`const` 保留，表示不修改 |  |
-| 203 | `y->is_dir - x->is_dir` —— **注意是 `y - x` 不是 `x - y`**。假设 `x` 是目录（1）、`y` 是文件（0），则 `0 - 1 = -1` → `x` 排前面。**这就是「目录优先」**；写反了文件会排在目录前 | ★★ |
-| 204 | 同类之间按名字升序（`strcmp` 返回负数表示 `x < y`） |  |
-
-### 10.9 `scan_dir`（207～242 行）：列出一个目录
-
-```c
-208 static int scan_dir(const char *full, DirEnt *ents, int cap)
-209 {
-209     struct _finddata_t f;
-210     intptr_t h;
-211     char     pattern[2048];
-212     int      n = 0;
-215     snprintf(pattern, sizeof(pattern), "%s%c*", full, PATH_SEP);
-216     h = _findfirst(pattern, &f);
-217     if (h == -1) return 0;
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 207 | `full` 目录的磁盘路径，`ents` 输出数组，`cap` 数组容量。返回**实际找到几项** |  |
-| 209 | `struct _finddata_t f;` —— 装「找到的这一项」的信息。字段：`name`（文件名）、`attrib`（属性位）、`size`（大小）、`time_write`（修改时间） | ★ |
-| 210 | `intptr_t h;` —— 查找句柄。**用 `intptr_t` 而不是 `int`**，因为 64 位下句柄是指针大小；用 `int` 会截断 | ★ |
-| 211 | `pattern` 装搜索模式 `D:\www\sub\*` |  |
-| 215 | `"%s%c*"` —— `%c` 是 `PATH_SEP`，`*` 是通配符。**星号只匹配这一层，不会递归** | ★ |
-| 216 | `_findfirst(pattern, &f)` —— 找第一个匹配项，同时把信息填进 `f` | ★ |
-| 217 | `h == -1` 表示一个都没找到（空目录或没权限），返回 0 项，**不是错误** | ★ |
-
-```c
-219     do {
-220         struct _stat st;
-221         char    child[2048];
-224         if (strcmp(f.name, ".") == 0 || strcmp(f.name, "..") == 0) continue;
-225         if (n >= cap) break;
-227         snprintf(ents[n].name, sizeof(ents[n].name), "%s", f.name);
-228         ents[n].is_dir = (f.attrib & _A_SUBDIR) != 0;
-229         ents[n].size   = (long)f.size;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 219 | `do { } while` —— **必须用 `do-while`**，因为第一项已经在 `_findfirst` 里拿到了，循环体要先处理它再找下一个 | ★★ |
-| 224 | **头两项永远是 `.` 和 `..`，必须跳过**。不跳的话每个目录页都会多出两个莫名其妙的条目，而且 `..` 会变成可点击的上级链接（等于把穿越做成功能） | ★★ |
-| 225 | 数组满了就停。**`break` 而不是 `continue`**：已经装不下了，继续循环没意义 |  |
-| 227 | `snprintf(ents[n].name, sizeof(ents[n].name), "%s", f.name)` —— 复制名字。**用 `sizeof` 而不是写 512**，将来改数组大小不用改这里 | ★ |
-| 228 | `(f.attrib & _A_SUBDIR) != 0` —— `attrib` 是**位掩码**，`_A_SUBDIR` 是「目录」这一位。按位与一下看是不是 1 | ★★ |
-| 229 | `(long)f.size` —— `f.size` 的类型是 `_fsize_t`（无符号 32 位），转 `long` 才能装下大文件 |  |
-
-```c
-231         snprintf(child, sizeof(child), "%s\\%s", full, f.name);
-232         if (_stat(child, &st) == 0)
-233             fmt_time(st.st_mtime, ents[n].mtime, sizeof(ents[n].mtime));
-234         else
-235             snprintf(ents[n].mtime, sizeof(ents[n].mtime), "-");
-236         ++n;
-237     } while (_findnext(h, &f) == 0);
-239     _findclose(h);
-240     qsort(ents, (size_t)n, sizeof(DirEnt), ent_cmp);
-241     return n;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 231 | 拼出子项的完整路径（`stat` 需要完整路径） |  |
-| 232 | `_stat` 只是为了拿**精确的修改时间**（`_finddata_t` 里也有 `time_write`，但类型和精度在不同 CRT 下不一致，用 `_stat` 更稳） | ★ |
-| 235 | `stat` 失败（文件在扫描过程中被删了）就写 `"-"`，**不能让一条失败毁掉整页** | ★ |
-| 237 | `_findnext(h, &f) == 0` —— 返回 0 表示找到了下一个，非 0 表示没有了 | ★ |
-| 239 | **`_findclose(h)` 必须调**。不调就是句柄泄漏：每次访问目录泄漏一个，压测几千次后 `_findfirst` 会开始失败 | ★★ |
-| 240 | `qsort(数组, 元素个数, 单个元素大小, 比较函数)` —— 标准库排序。**第 2 个参数是「个数」不是「字节数」** | ★ |
-| 241 | 返回实际项数 |  |
-
-### 10.10 `serve_dir_page`（244～334 行）：生成目录页
-
-```c
-246     DirEnt *ents = (DirEnt *)calloc(MAX_ENTRIES, sizeof(DirEnt));
-247     char   *html;
-248     size_t  cap, used = 0;
-249     int     n, i;
-250     char    base[HTTP_MAX_TARGET];
-251     char    esc[1024];
-253     if (!ents) return NULL;
-254     n   = scan_dir(full, ents, MAX_ENTRIES);
-255     cap = 8192 + (size_t)n * 4096;
-256     html = (char *)malloc(cap);
-257     if (!html) { free(ents); return NULL; }
-```
-
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 246 | `calloc(数量, 单个大小)` —— 和 `malloc` 的区别是**会清零**。这里必须清零：`DirEnt` 里没被写到的字段如果有垃圾，后面拼 HTML 时会输出乱码。约 573 KB（见 10.3 第 32 行） | ★★ |
-| 248 | `cap` 容量，`used` 已写长度 |  |
-| 250 | `base` 装「URL 前缀」，如 `/sub/` |  |
-| 251 | `esc` 装转义后的 URL 路径（页面标题里要显示） |  |
-| 254 | 先扫目录拿到项数，**再**按项数算容量 |  |
-| 255 | `8192 + n * 4096` —— 页头页脚按 8 KB 估，**每项按 4 KB 估**（一项 HTML 实际约 150 字节，4 KB 是 25 倍余量）。宁可多分配也不要越界 | ★★ |
-| 257 | `malloc` 失败要把 `ents` 也释放掉，再返回 `NULL` | ★ |
-
-```c
-260     snprintf(base, sizeof(base), "%s", url_path);
-261     {
-262         size_t l = strlen(base);
-263         if (l == 0 || base[l - 1] != '/') {
-264             if (l + 2 < sizeof(base)) { base[l] = '/'; base[l + 1] = '\0'; }
-265         }
-266     }
-267     html_escape(url_path, esc, sizeof(esc));
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 260 | 把 `url_path`（如 `/sub`）复制进 `base` |  |
-| 263 | 检查**最后一个字符是不是 `/`** | ★ |
-| 264 | 不是就补一个。**为什么必须补？** 因为相对链接 `page.html` 相对于 `/sub`（没有斜杠）会解析成 `/page.html`，跳到上一级；相对于 `/sub/` 才是 `/sub/page.html` | ★★ |
-| 267 | `html_escape` 转义 URL 路径，它要出现在 `<title>` 和 `<h1>` 里 | ★ |
-
-```c
-269     used = app(html, cap, used,
-270         "<!DOCTYPE html>\n<html lang=\"zh-CN\">..."
-279         "<small>...</style></head><body>"
-280         "<h1>Index of %s</h1><hr><table>", esc, esc);
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 270–281 | 拼页头：`<!DOCTYPE>`、`<meta charset>`、内嵌 CSS、`<h1>Index of /sub/</h1>`、开表格。**两个 `%s` 都是 `esc`**（`<title>` 一个、`<h1>` 一个） |  |
-| 276 | CSS 里的 `width:100%%` —— **`%%` 是「输出一个百分号」**。因为这是 `printf` 格式串，单个 `%` 会被当成格式引导符 | ★★ |
-
-```c
-283     if (strcmp(url_path, "/") != 0) {
-288         snprintf(parent, sizeof(parent), "%s", base);
-289         l = strlen(parent);
-290         if (l > 1 && parent[l - 1] == '/') parent[l - 1] = '\0';
-291         {
-292             char *slash = strrchr(parent, '/');
-293             if (slash && slash != parent) *slash = '\0';
-294             else if (slash == parent) parent[1] = '\0';
-295         }
-296         url_encode(parent, parent_enc, sizeof(parent_enc));
-297         used = app(html, cap, used,
-298             "<tr><td><a href=\"%s\">../</a></td>...", parent_enc);
-300     }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 283 | 只有**非根目录**才给「返回上一级」的链接（根目录没有上一级） | ★ |
-| 290 | 去掉末尾的 `/`。`/sub/` → `/sub` |  |
-| 292 | `strrchr(parent, '/')` —— 找**最后一个** `/`。这里的 `parent` 已经是去掉末尾斜杠的 `/sub` |  |
-| 293 | `slash && slash != parent` 时把它改成 `\0`。**这一步处理的是多级目录**，比如 `/a/b` 会变成 `/a` | ★ |
-| 294 | `slash == parent` 说明只剩一级，`parent[1] = '\0'` 保留开头的 `/` 得到 `"/"`。**这就是 `/sub/` 的上一级是根目录** | ★★ |
-| 296 | `url_encode` —— 上级路径也可能含中文/空格，必须编码 | ★ |
-
-> 实测输出（`/sub/` 这一页，共 922 字节）：
->
-> ```html
-> <tr><td><a href="/">../</a></td><td class="sz">-</td><td class="tm">-</td></tr>
-> <tr><td><a href="/sub/page.html">page.html</a></td><td class="sz">576 B</td>
->     <td class="tm">2026-11-27 15:57</td></tr>
-> ```
->
-> 注意 `href="/"`：`/sub/` 的上一级确实是根。
-
-```c
-302     for (i = 0; i < n; ++i) {
-303         char link[HTTP_MAX_TARGET * 3];
-304         char name_enc[1024];
-305         char name_esc[1024];
-306         char sizebuf[64];
-308         if (used + 4096 >= cap) break;
-309         html_escape(ents[i].name, name_esc, sizeof(name_esc));
-310         url_encode(ents[i].name, name_enc, sizeof(name_enc));
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 303 | `link` 装完整 URL。**为什么是 `HTTP_MAX_TARGET * 3`？** 因为 URL 编码最坏情况每个字节变 3 个字符（`%E4`），所以要 3 倍空间 | ★★ |
-| 305–306 | 同一个文件名要**两份**：`name_enc` 给 `href`（URL 编码），`name_esc` 给显示文字（HTML 转义）。**这两个不能混用** | ★★ |
-| 308 | 容量保护：剩不到 4 KB 就不再追加（每项最多约 4 KB） | ★ |
-| 309 | HTML 转义 → 显示安全 |  |
-| 310 | URL 编码 → 链接安全 |  |
-
-```c
-312         if (ents[i].is_dir)
-313             snprintf(sizebuf, sizeof(sizebuf), "-");
-314         else if (ents[i].size < 1024)
-315             snprintf(sizebuf, sizeof(sizebuf), "%ld B", ents[i].size);
-316         else
-317             snprintf(sizebuf, sizeof(sizebuf), "%.1f KB", ents[i].size / 1024.0);
-319         snprintf(link, sizeof(link), "%s%s%s", base, name_enc,
-320                  ents[i].is_dir ? "/" : "");
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 313–314 | 目录不显示大小，写 `-` |  |
-| 315 | 小于 1 KB 显示字节数 |  |
-| 317 | `%.1f` 保留一位小数；`/ 1024.0` **除以浮点数**才能得到小数（写 `/1024` 是整数除法，会截断） | ★★ |
-| 320–321 | 拼链接：`base`（`/sub/`）+ 编码后的名字 + 目录才加的 `/`。**目录链接必须以 `/` 结尾**，否则浏览器会把它当文件 | ★★ |
-
-```c
-321         used = app(html, cap, used,
-322             "<tr><td><a href=\"%s\">%s%s</a></td>"
-323             "<td class=\"sz\">%s</td><td class=\"tm\">%s</td></tr>",
-324             link, name_esc, ents[i].is_dir ? "/" : "", sizebuf,
-325             ents[i].mtime);
-328     used = app(html, cap, used,
-329         "</table><hr><small>...</small></body></html>\n", n);
-332     free(ents);
-333     return html;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 322 | `href=\"%s\"` —— **引号要转义**，因为整个字符串本身是被双引号包着的 | ★ |
-| 324 | 参数顺序必须和格式串一一对应：`link` → `href`，`name_esc` → 显示名，`"/"` → 目录后缀，`sizebuf` → 大小，`mtime` → 时间 | ★★ |
-| 329–331 | 页脚，顺便显示总项数 `n` |  |
-| 332 | **释放 `ents`**，但**不释放 `html`**——它要返回给调用方，由 `main.c` 用完再 free | ★★ |
-| 333 | 返回 `html`。调用方（`main.c` 第 89 行）拿到后发出去，然后 `free(html)` |  |
+- `scan_dir` 用 Windows 三件套 `_findfirst` / `_findnext` / `_findclose` 扫出目录条目，跳过 `"."` 和 `".."`，最后调用 `sort_entries(ents, n)` 排序。
+- `serve_dir_page` 先把 `url_path` 规范成单斜杠开头和结尾的 `base`（例如 `"///"` 规范成 `"/"`，`"/sub"` 规范成 `"/sub/"`），并用 `url_encode` 生成 `base_enc`（支持含空格/中文的子目录），再用 `snprintf(row, ...)` + `append_text(...)` 生成表格，最后 `free(ents)` 并返回堆上的 `html` 字符串给 `main.c` 发送后释放。
 
 ### 10.11 易错点
 
@@ -2207,7 +1494,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 | 只查 `/` 不查 `\` | Windows 上 `/..\windows\win.ini` 直接穿出去 | 第 67 行 |
 | 不做「段尾点/空格」检查 | `".. "` 被 Windows 自动修正成 `..` | 第 92 行 |
 | L3 只 `strncmp` 不比边界 | `C:\www2` 会被当成在 `C:\www` 里 | 第 141 行 |
-| `_findclose` 忘了调 | 每访问一次目录泄漏一个句柄，压测后 `_findfirst` 全失败 | 第 240 行 |
+| `_findclose` 忘了调 | 每访问一次目录泄漏一个句柄，压测后 `_findfirst` 全失败 | `serve.c` 第 255 行 |
 | `do-while` 写成 `while` | 每个目录都少列第一项 | 用 `do-while` |
 | 一个缓冲区同时用于 `href` 和显示文字 | 文件名带 `&` 或空格时链接错/页面错 | 两个缓冲区（第 305–306 行） |
 | 相对链接的 base 没有结尾 `/` | 点进 `/sub` 后所有链接都跳到根目录 | 第 265 行 |
@@ -2216,7 +1503,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 ---
 ## 11. 第 9 步：`logger.h` 逐行
 
-> `logger.h` 26 行，3 个函数。它是全项目**最短**的头文件，
+> `logger.h` 23 行，3 个函数。它是全项目**最短**的头文件，
 > 但它定义了「日志长什么样」——这是题库第 (8) 条的验收点。
 
 ### 11.1 这一层为什么存在
@@ -2269,7 +1556,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 
 ## 12. 第 10 步：`logger.c` 逐行
 
-> `logger.c` 74 行。代码很短，但它是全项目**唯一「多个线程同时写同一份资源」**的地方。
+> `logger.c` 65 行。代码很短，但它是全项目**唯一「多个线程同时写同一份资源」**的地方。
 > 并发问题在这里最集中，所以有三个点必须讲清。
 
 ### 12.1 名字对照
@@ -2351,7 +1638,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 | 52 | 解锁 |  |
 | 53 | `DeleteCriticalSection` —— 与 `InitializeCriticalSection` 配对。**必须解锁之后再销毁** | ★ |
 
-### 12.5 逐行表（56～74 行：写一行）
+### 12.5 逐行表（48～65 行：写一行）
 
 ```c
 56  void logger_access(const char *ip, const char *method, const char *path,
@@ -2382,7 +1669,7 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 
 ### 12.6 实测
 
-跑完 24 项验收后，`access.log` 是 **123 行**，最后几行长这样：
+跑完 27 项验收后，`access.log` 会记录一百多行访问记录，最后几行形如：
 
 ```
 2026-11-30 23:22:50 | 127.0.0.1 | GET / | 200 | 2020
@@ -2420,8 +1707,8 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 ---
 ## 13. 第 11 步：`main.c` 逐行（把五层接起来）
 
-> `main.c` 305 行。**它没有一个新算法**，全是调度：
-> 解析命令行 → 初始化五层 → 循环 accept → 每连接一个线程 → 线程里走完整流程。
+> `main.c` 315 行。**它没有一个新算法**，全是调度：
+> 解析命令行 → 初始化五层 → 循环 accept → 每连接开一个工作线程（带 `MAX_WORKERS = 256` 并发上限）→ 线程里走完整流程。
 > 读它的正确姿势是「看它怎么把前面五章串起来」，而不是逐字抠。
 
 ### 13.1 名字对照
@@ -2666,206 +1953,19 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 | 156 | `i + 3 < used` —— 保证 `buf[i+3]` 不越界。**这是这类「多字符匹配」最容易写错的地方** | ★★ |
 | 159 | `i + 4` —— 跳过 `\r\n\r\n` 四个字节，返回「正文开始的位置」 | ★ |
 
-### 13.5 `client_worker`（168～219 行）：一个连接的完整生命周期
+### 13.5 `recv_http_header`（146～164 行）与 `client_worker`（169～204 行）
 
-```c
-170     Conn  *c = (Conn *)arg;
-171     char   buf[HTTP_MAX_RAW + 4096];
-172     size_t used = 0, eoh = 0;
-173     int    n;
-175     net_set_timeout(c->sock, CONN_TIMEOUT_SEC);
-178     while (used < sizeof(buf) - 1) {
-179         eoh = find_eoh(buf, used);
-180         if (eoh != 0) break;
-181         n = net_recv(c->sock, buf + used, sizeof(buf) - 1 - used);
-182         if (n <= 0) break;
-183         used += (size_t)n;
-184         buf[used] = '\0';
-185     }
-```
+重构把循环收请求头拆成了 `recv_http_header()`，工作线程主函数直接按 `_beginthreadex` 规定的签名 `static unsigned __stdcall client_worker(void *arg)` 编写：
+1. `net_set_timeout(c->sock, CONN_TIMEOUT_SEC)` 设 10 秒超时；
+2. `recv_http_header` 循环 `net_recv` 并用 `find_eoh` 找 `\r\n\r\n`（上限 `HTTP_MAX_RAW` 16 KB）；
+3. 没收到完整头且 `used > 0` 回 400；收到完整头则调用 `http_parse`，失败回 400，成功交给 `handle_request` 并写入 `logger_access`；
+4. 末尾 `net_close` + `free(c)` + `InterlockedDecrement(&g_active_workers)`，最后 `return 0`。
 
-| 行 | 这一行在做什么（含变量解释） | 标记 |
-|---|---|---|
-| 170 | `arg` 就是 `main` 里 `malloc` 的那个 `Conn*`，转回来 |  |
-| 171 | `buf` 收数据的缓冲区，**20 KB**（16 KB 请求上限 + 4 KB 余量）。**在线程栈上**，每个线程一份 | ★★ |
-| 172 | `used` 已收字节数；`eoh` 头结束位置 |  |
-| 175 | 设 10 秒超时，防止「连上不发数据」 | ★ |
-| 178 | `sizeof(buf) - 1` —— 留一个字节给 `\0` | ★★ |
-| 179 | 每轮**先检查**「已经收到的里面有没有 `\r\n\r\n`」，**再决定要不要继续收**。顺序很重要：第一次进循环时 `used` 是 0，直接 `recv`；第二轮先检查是有意义的 | ★★ |
-| 181 | `buf + used` 从已收位置往后写；`sizeof(buf) - 1 - used` 还能收多少。**两个参数都不能写错，否则缓冲区溢出** | ★★ |
-| 182 | `n <= 0` —— 0 是对端正常关闭，负数是错误/超时 | ★ |
-| 184 | 每次收完立刻补 `\0`，保证 `buf` 随时能当字符串用 |  |
+### 13.6 `main` 主循环与优雅退出（206～315 行）
 
-```c
-187     if (eoh == 0) {
-189         if (used > 0) {
-190             http_send_error(c->sock, 400, "Bad Request",
-191                             "请求头不完整或超过服务器上限", 0, NULL);
-192             logger_access(c->ip, "-", "-", 400, 0);
-193         }
-194     } else if (eoh > HTTP_MAX_RAW) {
-195         http_send_error(c->sock, 400, "Bad Request",
-196                         "请求头超过服务器上限", 0, NULL);
-197         logger_access(c->ip, "-", "-", 400, 0);
-198     } else {
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 187 | `eoh == 0` = 没收到完整的头 |  |
-| 189 | **`used > 0` 才回 400**。一个字节都没收到说明客户端连上就断（端口扫描、健康检查），不算一次请求，**不记日志**——否则日志会被噪音塞满 | ★★ |
-| 190 | 回 400。注意第 4 个参数 `head_only` 传 `0`（此时还不知道方法） |  |
-| 192 | 日志的方法和路径填 `"-"`，因为没解析出来 | ★ |
-| 194 | 头超过了 16 KB 上限 |  |
-
-```c
-199         char        raw[HTTP_MAX_RAW + 1];
-200         HttpRequest req;
-201         long        bytes = 0;
-202         int         status;
-204         memcpy(raw, buf, eoh);
-205         raw[eoh] = '\0';
-207         if (http_parse(raw, eoh, &req) != 0) {
-208             http_send_error(c->sock, 400, "Bad Request",
-209                             "请求行或请求头格式非法", 0, NULL);
-210             logger_access(c->ip, "-", "-", 400, 0);
-211         } else {
-212             status = handle_request(c, &req, &bytes);
-213             logger_access(c->ip, req.method, req.target, status, bytes);
-214         }
-215     }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 199 | `raw` 只装「请求头」那一段（`eoh` 字节），**不带请求体**。本版没有 POST，所以这样够了 | ★ |
-| 204 | 复制 `eoh` 字节。**为什么要复制？** 因为 `buf` 里后面可能还有数据（下一个请求的？不，本版是一个连接一个请求），更重要是为了把长度精确截断到 `eoh` |  |
-| 207 | 解析失败 → 400 |  |
-| 212 | **总调度入口**。`&bytes` 是输出参数，`handle_request` 会填实际发出的正文字节数 | ★★ |
-| 213 | 记日志。**注意用的是 `req.target`（原始路径）而不是 `req.path`** | ★★ |
-
-```c
-217     net_close(c->sock);
-218     free(c);
-219 }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 217 | 关连接。本版**一个连接只处理一个请求**（`Connection: close`） | ★★ |
-| 218 | **释放 `Conn`**。这是 `main` 里 `malloc` 的，由线程负责 free——**「谁分配谁释放」在这里被打破了，改成「谁用完谁释放」，必须写清楚** | ★★ |
-
-### 13.6 `main`（221～305 行）
-
-```c
-223     int port = 8080;
-224     char root_in[1024];
-225     char log_path[1024];
-226     int  i;
-227     SOCKET srv;
-229     snprintf(root_in,  sizeof(root_in),  "./www");
-230     snprintf(log_path, sizeof(log_path), "access.log");
-231     snprintf(g_cfg.index_file, sizeof(g_cfg.index_file), "index.html");
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 223 | 默认端口 8080 |  |
-| 229–230 | 默认根目录 `./www`、默认日志 `access.log`。**为什么用 `snprintf` 而不是 `strcpy`？** 因为要传 `sizeof`，改数组大小时不会溢出 | ★ |
-| 231 | 默认首页 `index.html` |  |
-
-```c
-234     for (i = 1; i < argc; ++i) {
-235         if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
-236             port = atoi(argv[++i]);
-237         else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc)
-238             snprintf(root_in, sizeof(root_in), "%s", argv[++i]);
-239         else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc)
-240             snprintf(log_path, sizeof(log_path), "%s", argv[++i]);
-241         else if (strcmp(argv[i], "-h") == 0) {
-242             usage(argv[0]);
-243             return 0;
-244         } else {
-245             fprintf(stderr, "未知参数: %s\n", argv[i]);
-246             usage(argv[0]);
-247             return 1;
-248         }
-249     }
-250     if (port < 1 || port > 65535) { ... return 1; }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 234 | 从 `i = 1` 开始（`argv[0]` 是程序名） |  |
-| 235 | `i + 1 < argc` —— **先确认后面还有参数**，否则 `argv[++i]` 会取到 `NULL` | ★★ |
-| 236 | `atoi` = ASCII to int。**注意 `atoi("abc")` 返回 0，不报错**——所以下面第 250 行要再检查范围 | ★ |
-| 238 | `argv[++i]` —— **前置自增**：先把 `i` 加 1，再取 `argv[i]`。这样下一轮循环正好跳过这个值 | ★★ |
-| 250 | 端口范围检查。`atoi` 可能给出 0 或负数 |  |
-
-```c
-256     SetConsoleOutputCP(CP_UTF8);
-257     SetConsoleCtrlHandler(console_handler, TRUE);
-259     if (net_init() != 0) return 1;
-261     if (serve_init_root(root_in, &g_cfg) != 0) {
-262         fprintf(stderr, "网站根目录无效或不存在: %s\n", root_in);
-263         net_cleanup();
-264         return 1;
-265     }
-266     if (logger_init(log_path) != 0) { net_cleanup(); return 1; }
-268     srv = net_listen((unsigned short)port, 128);
-269     if (srv == INVALID_SOCKET) { logger_close(); net_cleanup(); return 1; }
-270     g_listen_sock = srv;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 256 | `SetConsoleOutputCP(CP_UTF8)` —— 把控制台代码页设成 UTF-8，否则 `printf` 的中文是乱码 | ★ |
-| 257 | 注册 Ctrl+C 处理函数。第 2 个参数 `TRUE` = 追加到处理链 |  |
-| 259 | 第一层：Winsock 初始化。失败就**没有东西需要回滚**，直接 return |  |
-| 261–265 | 第二层：根目录。失败要**回滚第一层**（`net_cleanup`） | ★★ |
-| 266 | 第三层：日志。失败要回滚前两层 | ★★ |
-| 268 | 第四层：监听。`(unsigned short)port` 强转，因为参数类型是 16 位 |  |
-| 269 | 失败要回滚前三层。**这就是「初始化顺序 + 逆序回滚」的固定模式** | ★★ |
-| 270 | 存到全局，供 Ctrl+C 处理函数关闭 | ★ |
-
-```c
-286     while (g_running) {
-287         Conn *c = (Conn *)malloc(sizeof(Conn));
-288         if (!c) continue;
-289         if (net_accept(srv, c) != 0) {
-290             free(c);
-291             if (!g_running) break;
-292             continue;
-293         }
-294         if (thread_spawn(client_worker, c) != 0) {
-295             net_close(c->sock);
-296             free(c);
-297         }
-298     }
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 287 | 每个连接分配一个 `Conn`。**为什么在 `accept` 之前分配？** 因为 `net_accept` 需要一个输出参数 | ★ |
-| 288 | 分配失败就 `continue`（不 break），过一会儿也许就有内存了 |  |
-| 289 | **阻塞在这里**，直到有连接进来或者被 Ctrl+C 打断 | ★★ |
-| 290 | `accept` 失败要释放 `c` | ★★ |
-| 291 | `!g_running` 说明是 Ctrl+C 导致的失败，**正常退出**，break | ★★ |
-| 294 | 起线程。**这里不等待**，立刻回去 accept 下一个 | ★★ |
-| 295–296 | 线程创建失败：关连接、释放 `Conn`。**不能泄漏** | ★★ |
-
-```c
-300     printf("\n正在关闭服务器...\n");
-301     if (g_listen_sock != INVALID_SOCKET) net_close(g_listen_sock);
-302     logger_close();
-303     net_cleanup();
-304     return 0;
-```
-
-| 行 | 这一行在做什么 | 标记 |
-|---|---|---|
-| 301–303 | **按初始化的逆序清理**：监听 → 日志 → Winsock | ★★ |
-| 304 | `return 0` 表示正常退出 |  |
+主函数 `main()` 除了原有的参数解析、初始化与 `accept` 循环外，新增加了两处健壮性保护：
+- **并发上限保护（`main.c:287～295`）**：用 `InterlockedIncrement(&g_active_workers) > MAX_WORKERS`（256）拦截极端并发洪峰，超限时返回 `503 Service Unavailable` 并关闭连接，不会无限建线程把内存打爆。
+- **优雅等待退出（`main.c:310`）**：Ctrl+C 关闭监听套接字跳出循环后，最多等待 2 秒让活跃工作线程全部退出，再调用 `logger_close()` 销毁互斥锁。
 
 ### 13.7 实测：启动横幅
 
@@ -2886,32 +1986,27 @@ curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../ou
 注意「网站根目录」这一行显示的是**绝对路径**——这是 `serve_init_root` 里
 `_fullpath` 规范化的结果。你传的是 `.\www`，它给的是完整路径。
 
-### 13.8 一个请求走完全程（带行号）
+### 13.8 一个请求走完全程（带最新行号）
 
 以 `GET /style.css` 为例：
 
 | 序 | 位置 | 做什么 |
 |---|---|---|
-| 1 | `main.c:289` | `net_accept` 返回，拿到新套接字 |
-| 2 | `main.c:294` | `thread_spawn(client_worker, c)` |
-| 3 | `common.c:27` | `thread_thunk` 在新线程里被调用，拆包 |
-| 4 | `main.c:175` | 设 10 秒读超时 |
-| 5 | `main.c:181` | 第一次 `recv`，收到 `GET /style.css HTTP/1.1\r\n...` |
-| 6 | `main.c:179` | 第二轮循环时 `find_eoh` 找到 `\r\n\r\n`，跳出 |
-| 7 | `http.c:113` | `http_parse` 把字节拆成 `HttpRequest` |
-| 8 | `http.c:191` | `url_decode` 得到 `path = "/style.css"` |
-| 9 | `main.c:76` | 方法检查通过 |
-| 10 | `serve.c:98` | `serve_resolve` 逐段校验 + 拼接 + 规范化 |
-| 11 | `serve.c:172` | `mime_of` 查表得到 `text/css; charset=utf-8` |
-| 12 | `main.c:122` | `fopen(full, "rb")` |
-| 13 | `main.c:131` | `fseek/ftell` 得到 1497 |
-| 14 | `main.c:138` | `rewind` 回到开头 |
-| 15 | `http.c:247` | `http_send_head` 发状态行 + 6 个头 + 空行 |
-| 16 | `http.c:352` | `http_send_file` 分块发 1497 字节 |
-| 17 | `main.c:142` | `fclose` |
-| 18 | `logger.c:56` | `logger_access` 写一行 |
-| 19 | `main.c:217` | `net_close` 关连接 |
-| 20 | `main.c:218` | `free(c)`，线程结束 |
+| 1 | `main.c:281` | `net_accept` 返回，拿到新套接字 |
+| 2 | `main.c:287` | `InterlockedIncrement(&g_active_workers)` 校验未超并发上限 256 |
+| 3 | `main.c:297` | `thread_spawn(client_worker, c)` 启动新工作线程 |
+| 4 | `common.c:23` | `_beginthreadex` 直接运行 `client_worker` |
+| 5 | `main.c:175` | `net_set_timeout` 设 10 秒收发超时 |
+| 6 | `main.c:146` | `recv_http_header` 循环 `recv` 并用 `find_eoh` 找 `\r\n\r\n` |
+| 7 | `http.c:162` | `http_parse` 拆分请求行/头并用 `url_decode` 解码得 `path = "/style.css"` |
+| 8 | `main.c:60` | 方法检查通过（GET/HEAD） |
+| 9 | `serve.c:158` | `serve_resolve` 经 L1/L2/L3 校验并填充磁盘路径与 MIME |
+| 10 | `main.c:107` | `fopen(full, "rb")` 打开文件 |
+| 11 | `main.c:114` | `fseek/ftell` 得到文件字节数并 `rewind` 回到开头 |
+| 12 | `http.c:282` | `http_send_head` 发送状态行、头与空行 |
+| 13 | `http.c:344` | `http_send_file` 分块发送正文 |
+| 14 | `logger.c:48` | `logger_access` 加锁写入五字段日志并 `fflush` |
+| 15 | `main.c:200` | `net_close`、`free(c)`、活跃数减 1，线程退出 |
 
 **这 20 步就是整个项目。** 答辩时按这个顺序讲，比按文件讲清楚得多。
 
@@ -2954,7 +2049,7 @@ gcc -O2 -Wall -Wextra -std=c11 src\*.c -o httpserver.exe -lws2_32
 **① 预处理**（第 2.4 节已经看过）：
 
 ```
-common.c  源 81 行 → 预处理后 75837 行
+common.c  源 59 行 → 预处理后约 7.5 万行
 ```
 
 多出来的 7.5 万行全是系统头文件。**这一步不产生机器码，只是文本替换。**
@@ -3080,65 +2175,36 @@ gcc common.o net.o http.o serve.o logger.o main.o -o httpserver.exe -lws2_32
 
 ---
 
-## 15. 验收：24 项实测数据
+## 15. 验收：27 项检查对照与演示命令
 
-`tests\test_server.py` 会自己启动服务器（端口 8099），跑完 24 项检查再关掉。
-最近一次运行的完整结果：
-
-```
-=== 第8题 基本要求 8 条 · 自动验收（端口 8099）===
-  [PASS] (3) GET / 返回 200                           code=200
-  [PASS] (3) Content-Length 与实际字节数一致                声明=2020 实际=2020
-  [PASS] (3) Content-Type 是 text/html               text/html; charset=utf-8
-  [PASS] (3) /style.css MIME 与字节数                   text/css | 1497/1497 字节
-  [PASS] (3) /app.js MIME 与字节数                      application/javascript | 652/652 字节
-  [PASS] (3) /note.txt MIME 与字节数                    text/plain | 478/478 字节
-  [PASS] (3) /img/photo.jpg MIME 与字节数               image/jpeg | 3698/3698 字节
-  [PASS] (3) /img/banner.png MIME 与字节数              image/png | 56917/56917 字节
-  [PASS] (2) HEAD 返回 200                            code=200
-  [PASS] (2) HEAD 正文为空                              body=0 字节
-  [PASS] (2) HEAD 的 Content-Length 与 GET 一致         GET=2020 HEAD=2020
-  [PASS] (4) 目录 /sub/ 返回 200                        code=200
-  [PASS] (4) 目录页含可点击链接                              922 字节
-  [PASS] (4) 目录 /img/ 列出图片                          code=200
-  [PASS] (5) 不存在的文件返回 404                           code=404
-  [PASS] (5) POST 返回 405                            code=405
-  [PASS] (5) 405 带 Allow 头                          GET, HEAD
-  [PASS] (5) 畸形请求返回 400                             code=400
-  [PASS] (5) 字段不全的请求行返回 400                         code=400
-  [PASS] (6) 9 条路径穿越样本全部被拦                          拦截成功
-  [PASS] (7) 100 并发请求全部成功                           100/100 成功，耗时 0.03s
-  [PASS] (8) 日志文件已生成且有内容                            123 行
-  [PASS] (8) 日志为五字段格式                               2026-11-30 23:22:50 | 127.0.0.1 | GET / | 200 | 2020
-  [PASS] (8) 日志记录了 403 与 404                        403=True 404=True
-
-结果：24 通过，0 失败
-全部通过，可以答辩演示。
-```
+`tests\test_server.py` 会自己启动服务器（端口 8099），跑完 27 项检查再关掉；如果服务器已运行，可用 `tests\stress_demo.py` 一键演示并发 + 10 条穿透拦截 + 日志。
 
 ### 15.1 题库 8 条 → 代码位置对照
 
 | 题库要求 | 实现在哪 | 验收项 |
 |---|---|---|
-| (1) TCP 监听 + 命令行指定端口/根目录 | `net.c:35` `net_listen`；`main.c:234` 参数解析 | 全部 |
-| (2) 解析请求行**与请求头**，支持 GET/HEAD | `http.c:113` `http_parse`（含 `Host`/`Connection`/`Content-Length`）；`main.c:68` `head_only` | 第 9～11 项 |
-| (3) 静态文件 + ≥6 种 MIME + Content-Length | `http.c:205` MIME 表（14 条）；`main.c:131` `ftell` 求长度 | 第 1～8 项 |
-| (4) 目录浏览链接页 | `serve.c:245` `serve_dir_page` | 第 12～14 项 |
-| (5) 404/403/400 错误页 | `http.c:315` `http_send_error`；`main.c:106` 分流 | 第 15～19 项 |
-| (6) 拒绝 `..` 穿越并说明防御方法 | `serve.c:64` `check_segments` + 三层防御 | 第 20 项 |
-| (7) 并发 ≥10 | `main.c:294` 每连接一线程；`backlog 128` | 第 21 项（100 并发） |
-| (8) 访问日志五字段 | `logger.c:56` `logger_access` | 第 22～24 项 |
+| (1) TCP 监听 + 命令行指定端口/根目录 | `net.c:31` `net_listen`；`main.c:219` 参数解析 | 全部 |
+| (2) 解析请求行**与请求头**，支持 GET/HEAD | `http.c:162` `http_parse`（含 `Host`/`Connection`/`Content-Length`）；`main.c:52` `head_only` | HEAD 3 项 |
+| (3) 静态文件 + ≥6 种 MIME + Content-Length | `http.c:207` MIME 表（14 条）；`main.c:114` `ftell` 求长度 | 基础与 MIME 9 项 |
+| (4) 目录浏览链接页 | `serve.c:271` `serve_dir_page` | 目录浏览 4 项 |
+| (5) 404/403/400 错误页 | `http.c:310` `http_send_error`；`main.c:91` 分流 | 错误页 6 项 |
+| (6) 拒绝 `..` 穿越并说明防御方法 | `serve.c:70` `check_segments` + 三层防御 | 12 条穿越样本 |
+| (7) 并发 ≥10 | `main.c:297` 每连接一线程（上限 256）；`backlog 128` | 100 并发压测 |
+| (8) 访问日志五字段 | `logger.c:48` `logger_access` | 日志 3 项 |
 
-### 15.2 自己动手演示的三个命令
+### 15.2 自己动手演示的命令
 
 ```powershell
-# 1) 100 并发（脚本里已经包含，也可以单独跑）
+# 1) 全套 27 项自动验收
 python tests\test_server.py
 
-# 2) 路径穿越（必须加 --path-as-is，否则 curl 自己会把 .. 消掉）
+# 2) 已启动 run.bat 时，一键演示 100 并发 + 10 条穿越拦截 + 日志
+python tests\stress_demo.py
+
+# 3) 单条路径穿越（必须加 --path-as-is，否则 curl 自己会把 .. 消掉）
 curl.exe -s -o NUL -w "%{http_code}`n" --path-as-is "http://127.0.0.1:8080/../outside_demo.txt"
 
-# 3) 看响应头（HEAD 请求，PowerShell 里必须写 curl.exe）
+# 4) 看响应头（HEAD 请求，PowerShell 里必须写 curl.exe）
 curl.exe -s -I http://127.0.0.1:8080/style.css
 ```
 
@@ -3156,10 +2222,9 @@ curl.exe -s -I http://127.0.0.1:8080/style.css
 | `IS_DIR` | 是目录吗 | 宏 |
 | `IS_REG` | 是普通文件吗 | 宏 |
 | `str_caseeq` | 忽略大小写相等 | 宏函数 |
-| `thread_fn` | 线程函数类型 | 函数指针类型 |
+| `str_ncaseeq` | 前 n 字符忽略大小写相等 | 宏函数 |
+| `ThreadFunc` | 线程函数类型（`unsigned __stdcall (*)(void *)`） | 函数指针类型 |
 | `thread_spawn` | 启动线程 | 函数 |
-| `ThreadCtx` | 线程上下文 | 结构体 |
-| `thread_thunk` | 线程跳板 | 函数 |
 | `time_now` | 现在时间（本地） | 函数 |
 | `time_http` | HTTP 时间（GMT） | 函数 |
 
@@ -3231,13 +2296,14 @@ curl.exe -s -I http://127.0.0.1:8080/style.css
 | `canonicalize` | 规范化路径 | 函数 |
 | `fmt_time` | 格式化时间 | 函数 |
 | `check_segments` | 检查各路径段 | 函数 |
+| `join_safe_path` | 安全拼接各路径段 | 函数 |
+| `is_inside_root` | 判断路径是否在根目录内 | 函数 |
 | `absroot` / `absfull` | 绝对根路径 / 绝对完整路径 | 变量 |
-| `app` | 追加（格式化） | 函数 |
-| `ent_cmp` | 条目比较 | 函数 |
+| `append_text` | 安全追加文本 | 函数 |
+| `sort_entries` | 目录项选择排序 | 函数 |
 | `scan_dir` | 扫描目录 | 函数 |
 | `_findfirst` / `_findnext` / `_findclose` | 找第一个 / 下一个 / 关闭 | 系统函数 |
 | `_A_SUBDIR` | 属性：子目录 | 宏 |
-| `qsort` | 快速排序 | 系统函数 |
 | `cap` | 容量 | 参数 |
 
 ### A.5 `logger.h` / `logger.c`
@@ -3254,10 +2320,13 @@ curl.exe -s -I http://127.0.0.1:8080/style.css
 | 英文 | 中文 | 类型 |
 |---|---|---|
 | `CONN_TIMEOUT_SEC` | 连接超时秒数 | 宏 |
+| `MAX_WORKERS` | 最大并发工作线程上限（256） | 宏 |
+| `g_active_workers` | 当前活跃工作线程计数 | 全局变量 |
 | `console_handler` | 控制台事件处理 | 函数 |
 | `usage` | 用法说明 | 函数 |
 | `handle_request` | 处理请求 | 函数 |
 | `find_eoh` | 找头结束位置 | 函数 |
+| `recv_http_header` | 循环收完整请求头 | 函数 |
 | `client_worker` | 客户端工作线程 | 函数 |
 | `eoh` | 头结束偏移 | 变量 |
 | `status` | 状态码 | 变量 |
@@ -3266,16 +2335,16 @@ curl.exe -s -I http://127.0.0.1:8080/style.css
 
 ---
 
-## 附录 B：7 个结构体字段速查
+## 附录 B：6 个结构体字段速查
 
-### B.1 `Conn`（连接）— `net.h:13`
+### B.1 `Conn`（连接）— `net.h:12`
 
 | 字段 | 类型 | 大小 | 含义 |
 |---|---|---|---|
 | `sock` | `SOCKET` | 8 | 这个连接的套接字 |
 | `ip` | `char[64]` | 64 | 客户端 IP 字符串 |
 
-### B.2 `HttpRequest`（请求）— `http.h:24`
+### B.2 `HttpRequest`（请求）— `http.h:20`
 
 | 字段 | 类型 | 大小 | 含义 |
 |---|---|---|---|
@@ -3290,39 +2359,32 @@ curl.exe -s -I http://127.0.0.1:8080/style.css
 | `header_count` | `int` | 4 | 已解析头数量 |
 
 合计约 5.4 KB。**这个结构体在线程栈上分配**（`client_worker` 里的 `HttpRequest req`），
-所以 `buf`（20 KB）+ `raw`（16 KB）+ `req`（5.4 KB）≈ 41 KB 每线程，1 MB 栈够用。
+连同 `buf`（16 KB）合计约 22 KB 每线程，1 MB 线程栈非常宽松。
 
-### B.3 `ServerConfig`（配置）— `serve.h:14`
+### B.3 `ServerConfig`（配置）— `serve.h:12`
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
 | `root` | `char[1024]` | 规范化后的绝对根目录 |
 | `index_file` | `char[128]` | 默认首页名 |
 
-### B.4 `DirEnt`（目录条目）— `serve.c:27`
+### B.4 `DirEnt`（目录条目）— `serve.c:23`
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
-| `name` | `char[512]` | 文件名 |
+| `name` | `char[260]` | 文件名 |
 | `is_dir` | `int` | 1 = 目录 |
 | `size` | `long` | 字节数 |
 | `mtime` | `char[32]` | 已格式化的修改时间 |
 
-### B.5 `MimeEnt`（MIME 条目）— `http.c:203`
+### B.5 `MimeEnt`（MIME 条目）— `http.c:202`
 
 | 字段 | 类型 | 含义 |
 |---|---|---|
 | `ext` | `const char *` | 扩展名，带点，如 `".css"` |
 | `mime` | `const char *` | 类型字符串 |
 
-### B.6 `ThreadCtx`（线程上下文）— `common.c:22`
-
-| 字段 | 类型 | 含义 |
-|---|---|---|
-| `fn` | `thread_fn` | 要执行的函数 |
-| `arg` | `void *` | 传给它的参数 |
-
-### B.7 `struct _stat`
+### B.6 `struct _stat`
 
 | 字段 | 类型 | 本项目是否用 |
 |---|---|---|

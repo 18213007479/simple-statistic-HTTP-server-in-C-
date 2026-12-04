@@ -1,81 +1,59 @@
 /*
- * common.c —— 平台基础层实现
+ * common.c —— 平台基础层实现（成员 A 负责）
  * ===========================================================================
- * 只有两个函数，但都是上层绕不开的：
- *   thread_spawn() —— 把「Windows 线程创建」的四个参数收成一个 (函数, 参数)
- *   time_now() / time_http() —— 时间格式化，注意 localtime_s / gmtime_s 的区别
+ * 只包含两个基础能力：
+ *   1) thread_spawn()：对 _beginthreadex 做一层极简包装
+ *   2) time_now() / time_http()：线程安全的时间字符串格式化
  */
 #include "common.h"
 
 /* ---------------------------------------------------------------------------
- * 一、线程启动
+ * 一、启动工作线程
  * ---------------------------------------------------------------------------
- * Windows 的 _beginthreadex 要求线程函数是：
- *     unsigned __stdcall f(void *arg)
- * 我们对外提供的接口是 void (*)(void *)，返回值类型对不上，
- * 所以要用一个「跳板函数」thread_thunk 做转接，把参数打包在 ThreadCtx 里。
+ * 为什么用 _beginthreadex 而不是 CreateThread？
+ *   C 标准库里部分状态（例如 errno）在多线程下需要独立初始化，
+ *   _beginthreadex 会帮我们自动做好这些初始化。
  *
- * 为什么不直接用 CreateThread？因为 _beginthreadex 会为线程初始化 C 运行库
- * 的每线程数据（errno、strtok 状态等），用裸 CreateThread 调 CRT 函数在
- * 多线程下是不安全的。这是 MSVC/MinGW 都推荐的做法。
+ * 为什么要立刻 CloseHandle((HANDLE)h)？
+ *   CloseHandle 不会杀死线程，只是告诉系统：主线程以后不去等待它，
+ *   等这个线程自己 return 0 时直接回收资源（即 detached 分离线程）。
  */
-typedef struct {
-    thread_fn fn;
-    void     *arg;
-} ThreadCtx;
-
-static unsigned __stdcall thread_thunk(void *p)
+int thread_spawn(ThreadFunc fn, void *arg)
 {
-    ThreadCtx *ctx = (ThreadCtx *)p;
-    thread_fn  fn  = ctx->fn;
-    void      *arg = ctx->arg;
-
-    free(ctx);          /* ctx 只用来传参，进线程第一件事就释放 */
-    fn(arg);            /* 真正的业务函数 */
-    return 0;
-}
-
-int thread_spawn(thread_fn fn, void *arg)
-{
-    ThreadCtx *ctx = (ThreadCtx *)malloc(sizeof(ThreadCtx));
-    uintptr_t  h;
-
-    if (!ctx) return -1;
-    ctx->fn  = fn;
-    ctx->arg = arg;
-
-    h = _beginthreadex(NULL, 0, thread_thunk, ctx, 0, NULL);
-    if (h == 0) { free(ctx); return -1; }
-
-    /* 关掉句柄 = 让线程「分离」：它跑完自动回收，主线程不用等也不会泄漏。
-     * 注意 CloseHandle 不会终止线程，只是放弃对它的控制权。 */
+    uintptr_t h = _beginthreadex(NULL, 0, fn, arg, 0, NULL);
+    if (h == 0) return -1;
     CloseHandle((HANDLE)h);
     return 0;
 }
 
 /* ---------------------------------------------------------------------------
- * 二、时间格式化
+ * 二、线程安全的时间格式化
  * ---------------------------------------------------------------------------
- * 两个函数的区别只有一处：localtime_s 给本地时间，gmtime_s 给 UTC 时间。
- * 日志给人看 → 本地时间；HTTP Date 头给程序解析 → 必须是 GMT。
- *
- * 这两个 _s 结尾的函数是 VS/MinGW 的安全版本，参数顺序是 (输出, 输入)，
- * 和 POSIX 的 localtime_r(输入, 输出) 正好相反，别记混。
+ * 为什么不能用普通的 localtime() / gmtime()？
+ *   普通版本返回一个全局静态指针，多个线程同时调用会互相覆盖。
+ *   带 _s 后缀的 localtime_s / gmtime_s 把结果写到调用者自己的局部变量 tmv 里，
+ *   每个线程栈上各有一份，互不干扰。
  */
 void time_now(char *buf, size_t n)
 {
-    time_t   t = time(NULL);
+    time_t    t = time(NULL);
     struct tm tmv;
-    localtime_s(&tmv, &t);
+
+    if (localtime_s(&tmv, &t) != 0) {
+        snprintf(buf, n, "1970-01-01 00:00:00");
+        return;
+    }
     strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tmv);
 }
 
 void time_http(char *buf, size_t n)
 {
-    time_t   t = time(NULL);
+    time_t    t = time(NULL);
     struct tm tmv;
-    gmtime_s(&tmv, &t);
-    /* RFC 7231 规定的格式：Fri, 27 Nov 2026 07:30:00 GMT
-     * %a=星期缩写 %b=月份缩写，程序没有调用 setlocale，所以固定英文。 */
+
+    if (gmtime_s(&tmv, &t) != 0) {
+        snprintf(buf, n, "Thu, 01 Jan 1970 00:00:00 GMT");
+        return;
+    }
     strftime(buf, n, "%a, %d %b %Y %H:%M:%S GMT", &tmv);
 }
