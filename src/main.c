@@ -122,6 +122,27 @@ static int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
         return 405;
     }
 
+    stats_record(req->path);
+
+    /* 扩展项 4：访问统计页 /stats */
+    if (strcmp(req->path, "/stats") == 0) {
+        char *html = stats_render_html();
+        if (!html) {
+            n = http_send_error(c->sock, 500, "Internal Server Error",
+                                "统计页面生成失败", head_only, NULL);
+            if (n > 0) *bytes = (long)n;
+            return 500;
+        }
+        len = (long)strlen(html);
+        if (http_send_head(c->sock, 200, "OK", "text/html; charset=utf-8",
+                           len, NULL) == 0 &&
+            http_send_body(c->sock, html, (size_t)len, head_only) == 0) {
+            *bytes = head_only ? 0 : len;
+        }
+        free(html);
+        return 200;
+    }
+
     rc = files_resolve(&g_cfg, req->path, full, sizeof(full), mime, sizeof(mime));
 
     if (rc == 1) {
@@ -346,33 +367,102 @@ static BOOL WINAPI console_handler(DWORD type)
 static void usage(const char *prog)
 {
     printf("用法: %s [选项]\n"
+           "  -c <文件>   配置文件（默认 server.conf，命令行参数会覆盖配置项）\n"
            "  -p <端口>   监听端口（默认 8080）\n"
            "  -r <目录>   网站根目录（默认 ./www）\n"
            "  -l <文件>   访问日志（默认 access.log，追加写）\n"
            "  -h          显示本帮助\n", prog);
 }
 
+/* 去掉字符串首尾空白与换行（配置文件解析辅助） */
+static char *trim_spaces(char *s)
+{
+    size_t len;
+    while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
+    len = strlen(s);
+    while (len > 0 && (s[len - 1] == ' ' || s[len - 1] == '\t' ||
+                       s[len - 1] == '\r' || s[len - 1] == '\n')) {
+        s[--len] = '\0';
+    }
+    return s;
+}
+
+/* 扩展项 3：加载 key = value 格式配置文件；成功返回 0，打开失败返回 -1 */
+static int load_config_file(const char *path, int *port,
+                            char *root, size_t rootsz,
+                            char *index_file, size_t idxsz,
+                            char *log_path, size_t logsz)
+{
+    FILE *fp = fopen(path, "r");
+    char  line[1024];
+
+    if (!fp) return -1;
+    while (fgets(line, sizeof(line), fp) != NULL) {
+        char *hash = strchr(line, '#');
+        char *eq, *key, *val;
+
+        if (hash) *hash = '\0';
+        eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = '\0';
+
+        key = trim_spaces(line);
+        val = trim_spaces(eq + 1);
+        if (key[0] == '\0' || val[0] == '\0') continue;
+
+        if (str_caseeq(key, "port"))       *port = atoi(val);
+        else if (str_caseeq(key, "root"))  snprintf(root, rootsz, "%s", val);
+        else if (str_caseeq(key, "index")) snprintf(index_file, idxsz, "%s", val);
+        else if (str_caseeq(key, "log"))   snprintf(log_path, logsz, "%s", val);
+    }
+    fclose(fp);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     WSADATA wsa;
     int     port = 8080, i;
-    char    root_in[1024]  = "./www";
-    char    log_path[1024] = "access.log";
+    char    conf_path[1024] = "server.conf";
+    int     conf_explicit   = 0;
+    int     conf_loaded     = 0;
+    char    root_in[1024]   = "./www";
+    char    log_path[1024]  = "access.log";
     SOCKET  srv;
 
     snprintf(g_cfg.index_file, sizeof(g_cfg.index_file), "index.html");
 
+    /* 第一遍扫描：先找 -h 和 -c（确保配置文件先加载，命令行参数再覆盖它） */
     for (i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
+        if (strcmp(argv[i], "-h") == 0) {
+            usage(argv[0]);
+            return 0;
+        } else if (strcmp(argv[i], "-c") == 0 && i + 1 < argc) {
+            snprintf(conf_path, sizeof(conf_path), "%s", argv[++i]);
+            conf_explicit = 1;
+        }
+    }
+
+    if (load_config_file(conf_path, &port, root_in, sizeof(root_in),
+                         g_cfg.index_file, sizeof(g_cfg.index_file),
+                         log_path, sizeof(log_path)) == 0) {
+        conf_loaded = 1;
+    } else if (conf_explicit) {
+        fprintf(stderr, "无法打开指定的配置文件: %s\n", conf_path);
+        return 1;
+    }
+
+    /* 第二遍扫描：命令行参数覆盖配置文件 */
+    for (i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "-c") == 0 && i + 1 < argc)
+            ++i;
+        else if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
             port = atoi(argv[++i]);
         else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc)
             snprintf(root_in, sizeof(root_in), "%s", argv[++i]);
         else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc)
             snprintf(log_path, sizeof(log_path), "%s", argv[++i]);
-        else if (strcmp(argv[i], "-h") == 0) {
-            usage(argv[0]);
-            return 0;
-        } else {
+        else {
             fprintf(stderr, "未知参数: %s\n", argv[i]);
             usage(argv[0]);
             return 1;
@@ -396,14 +486,16 @@ int main(int argc, char **argv)
         return 1;
     }
     if (log_init(log_path) != 0) { WSACleanup(); return 1; }
+    stats_init();
 
     srv = create_listen_socket((unsigned short)port, 128);
-    if (srv == INVALID_SOCKET) { log_close(); WSACleanup(); return 1; }
+    if (srv == INVALID_SOCKET) { stats_close(); log_close(); WSACleanup(); return 1; }
     g_listen_sock = srv;
 
     if (pool_init() != 0) {
         fprintf(stderr, "[pool] 线程池初始化失败\n");
         closesocket(srv);
+        stats_close();
         log_close();
         WSACleanup();
         return 1;
@@ -412,10 +504,12 @@ int main(int argc, char **argv)
     printf("==========================================================\n");
     printf("  MiniHttpd/2.0  简易 HTTP 静态文件服务器（3 模块线程池版）\n");
     printf("----------------------------------------------------------\n");
+    printf("  配置文件   : %s\n", conf_loaded ? conf_path : "(未加载，使用默认值)");
     printf("  监听端口   : %d\n", port);
     printf("  网站根目录 : %s\n", g_cfg.root);
     printf("  默认首页   : %s\n", g_cfg.index_file);
     printf("  访问日志   : %s\n", log_path);
+    printf("  统计页面   : http://127.0.0.1:%d/stats\n", port);
     printf("  并发模型   : 固定线程池（%d 线程 / 队列容量 %d）\n", POOL_THREADS, QUEUE_CAP);
     printf("  浏览器访问 : http://127.0.0.1:%d/\n", port);
     printf("  按 Ctrl+C 停止\n");
@@ -451,6 +545,7 @@ int main(int argc, char **argv)
         g_listen_sock = INVALID_SOCKET;
     }
     pool_shutdown();
+    stats_close();
     log_close();
     WSACleanup();
     return 0;

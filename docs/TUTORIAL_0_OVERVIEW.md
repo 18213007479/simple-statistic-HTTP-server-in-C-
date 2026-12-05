@@ -1,6 +1,6 @@
 # 逐行精读教程 · 0 总览与前置补课（组长必读）
 
-> **适用读者**：刚系统学完基础 C 语言，需要读懂全部 6 个源码文件（共 1328 行）、为两位组员兜底并从容应付老师现场答辩的组长。
+> **适用读者**：刚系统学完基础 C 语言，需要读懂全部 6 个源码文件（共 1575 行，含 8 项基本功能 + 配置文件 `server.conf` + 访问统计 `/stats`）、为两位组员兜底并从容应付老师现场答辩的组长。
 > **阅读顺序**：先读完本篇（约 20 分钟）→ 再按 **B（HTTP）→ C（文件安全与日志）→ A（网络与线程池）** 的顺序精读对应模块，因为 B 和 C 是纯逻辑、最好上手，A 是把 B 和 C 串起来的“总控”。
 
 ---
@@ -11,8 +11,8 @@
 |---|---|---|---|
 | **[TUTORIAL_0_OVERVIEW.md](TUTORIAL_0_OVERVIEW.md)**（本篇） | 全项目总览 | **三人必看**（先建立全局地图） | 20 分钟 |
 | **[TUTORIAL_B_HTTP.md](TUTORIAL_B_HTTP.md)** | `http.h`（43 行）+ `http.c`（324 行） | **成员 B 主攻**，组长精读兜底 | 1 小时 |
-| **[TUTORIAL_C_FILES_LOG.md](TUTORIAL_C_FILES_LOG.md)** | `files.h`（41 行）+ `files.c`（411 行） | **成员 C 主攻**，组长精读兜底 | 1.5 小时 |
-| **[TUTORIAL_A_NET_POOL.md](TUTORIAL_A_NET_POOL.md)** | `net.h`（52 行）+ `main.c`（457 行） | **成员 A 主攻**，组长精读兜底 | 1.5 小时 |
+| **[TUTORIAL_C_FILES_LOG.md](TUTORIAL_C_FILES_LOG.md)** | `files.h`（47 行）+ `files.c`（557 行） | **成员 C 主攻**，组长精读兜底 | 1.5 小时 |
+| **[TUTORIAL_A_NET_POOL.md](TUTORIAL_A_NET_POOL.md)** | `net.h`（52 行）+ `main.c`（552 行） | **成员 A 主攻**，组长精读兜底 | 1.5 小时 |
 
 > **组长带队法**：把 B 和 C 两份教程分别发给两位队友，让他们先啃完自己那份并回答文末的 **5 道答辩抽查题**；你自己在答辩前一天拿那 15 道题抽查他们一遍，全组稳过！
 
@@ -96,24 +96,24 @@ Connection: close\r\n
 
 | 步骤 | 文件与真实行号 | 执行函数 | 干了什么 |
 |---|---|---|---|
-| 1 | `main.c:428` | `accept()` | 主线程接到浏览器的 TCP 连接，拿到新套接字 `cli` 与客户端 IP |
-| 2 | `main.c:440` → `251` | `pool_push()` | 加锁把 `Conn{cli, ip}` 放入环形队列 `g_queue[256]`，信号量 `+1` 叫醒空闲线程 |
-| 3 | `main.c:288` → `267` | `pool_pop()` | 16 个常驻线程之一领到号，取出 `Conn` 交给 `handle_connection()` |
-| 4 | `main.c:215` → `97` | `set_socket_timeout()` | 给连接设 10 秒收发超时，防慢速连接占死线程 |
-| 5 | `main.c:216` → `194` | `recv_http_header()` | 循环 `net_recv()` 直到 `find_eoh()` 找到 `\r\n\r\n` |
-| 6 | `main.c:228` → `http.c:172` | `http_parse()` | 拆出请求行、请求头、`?query` 并做 `url_decode()`，得到 `req.path = "/style.css"` |
-| 7 | `main.c:117` | 方法检查 | 确认是 `GET` 或 `HEAD`（否则回 `405`） |
-| 8 | `main.c:125` → `files.c:153` | `files_resolve()` | 经过 **L1 分段校验 → L2 根拼接 → L3 `_fullpath` 校验**，查 `_stat` 并调 `mime_of()` |
-| 9 | `main.c:159` | `fopen(full, "rb")` | 二进制只读打开磁盘上的 `www\style.css` |
-| 10 | `main.c:166,173` | `fseek/ftell/rewind` | 精确测出文件大小 `1497` 字节，再回到文件开头 |
-| 11 | `main.c:175` → `http.c:252` | `http_send_head()` | 发送 `200 OK`、GMT `Date`、`Content-Type: text/css`、`Content-Length: 1497` 与空行 |
-| 12 | `main.c:176` → `http.c:283` | `http_send_file()` | 按 8192 字节分块循环 `fread` + `net_send_all` 发完 1497 字节 |
-| 13 | `main.c:234` → `files.c:397` | `log_access()` | 锁外算时间，临界区加锁写入五字段日志并 `fflush` 立即刷盘 |
-| 14 | `main.c:237` | `closesocket()` | 关闭客户端连接，工作线程回到 `pool_pop()` 等待下一单 |
+| 1 | `main.c:522` | `accept()` | 主线程接到浏览器的 TCP 连接，拿到新套接字 `cli` 与客户端 IP |
+| 2 | `main.c:534` → `272` | `pool_push()` | 加锁把 `Conn{cli, ip}` 放入环形队列 `g_queue[256]`，信号量 `+1` 叫醒空闲线程 |
+| 3 | `main.c:309` → `288` | `pool_pop()` | 16 个常驻线程之一领到号，取出 `Conn` 交给 `handle_connection()` |
+| 4 | `main.c:236` → `97` | `set_socket_timeout()` | 给连接设 10 秒收发超时，防慢速连接占死线程 |
+| 5 | `main.c:237` → `215` | `recv_http_header()` | 循环 `net_recv()` 直到 `find_eoh()` 找到 `\r\n\r\n` |
+| 6 | `main.c:249` → `http.c:172` | `http_parse()` | 拆出请求行、请求头、`?query` 并做 `url_decode()`，得到 `req.path = "/style.css"` |
+| 7 | `main.c:117,125` | 方法检查 + `stats_record()` | 确认是 `GET` 或 `HEAD`（否则回 `405`），累加访问统计（若路径是 `/stats` 则在 128 行直接渲染统计页返回） |
+| 8 | `main.c:146` → `files.c:153` | `files_resolve()` | 经过 **L1 分段校验 → L2 根拼接 → L3 `_fullpath` 校验**，查 `_stat` 并调 `mime_of()` |
+| 9 | `main.c:180` | `fopen(full, "rb")` | 二进制只读打开磁盘上的 `www\style.css` |
+| 10 | `main.c:187,194` | `fseek/ftell/rewind` | 精确测出文件大小 `1497` 字节，再回到文件开头 |
+| 11 | `main.c:196` → `http.c:252` | `http_send_head()` | 发送 `200 OK`、GMT `Date`、`Content-Type: text/css`、`Content-Length: 1497` 与空行 |
+| 12 | `main.c:197` → `http.c:283` | `http_send_file()` | 按 8192 字节分块循环 `fread` + `net_send_all` 发完 1497 字节 |
+| 13 | `main.c:255` → `files.c:397` | `log_access()` | 锁外算时间，临界区加锁写入五字段日志并 `fflush` 立即刷盘 |
+| 14 | `main.c:258` | `closesocket()` | 关闭客户端连接，工作线程回到 `pool_pop()` 等待下一单 |
 
 ---
 
-## 五、全项目 4 个核心结构体速查
+## 五、全项目 5 个核心结构体速查
 
 | 结构体 | 定义位置 | 核心字段 | 一句话作用 |
 |---|---|---|---|
@@ -121,6 +121,7 @@ Connection: close\r\n
 | `HttpRequest` | `http.h:14-24` | `method / target / version / path / query / host / connection / content_length / header_count` | 存放解析后的完整 HTTP 请求（`target` 留给日志，`path` 解码后找文件） |
 | `FileServerConfig` | `files.h:13-16` | `char root[1024]; char index_file[128];` | 保存启动时规范化好的网站根目录绝对路径与默认首页名 |
 | `DirEnt` | `files.c:15-20` | `char name[260]; int is_dir; long size; char mtime[32];` | 目录浏览页的一条文件/子目录信息 |
+| `StatEntry` | `files.c:418-421` | `char path[256]; long count;` | `/stats` 访问统计表的一条“路径 → 访问次数”记录 |
 
 ---
 

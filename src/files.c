@@ -409,3 +409,149 @@ void log_access(const char *ip, const char *method, const char *path,
     }
     LeaveCriticalSection(&g_log_lock);
 }
+
+/* ---------------------------------------------------------------------------
+ * 五、访问统计页 /stats（扩展项 4：总请求数 + 热门页面 Top10）
+ * --------------------------------------------------------------------------- */
+#define MAX_STAT_PATHS 512
+
+typedef struct {
+    char path[256];
+    long count;
+} StatEntry;
+
+static long             g_total_requests = 0;
+static StatEntry        g_stats[MAX_STAT_PATHS];
+static int              g_stat_count     = 0;
+static CRITICAL_SECTION g_stat_lock;
+static int              g_stat_ready     = 0;
+
+void stats_init(void)
+{
+    InitializeCriticalSection(&g_stat_lock);
+    g_total_requests = 0;
+    g_stat_count     = 0;
+    g_stat_ready     = 1;
+}
+
+void stats_close(void)
+{
+    if (!g_stat_ready) return;
+    g_stat_ready = 0;
+    DeleteCriticalSection(&g_stat_lock);
+}
+
+void stats_record(const char *path)
+{
+    int i;
+    if (!g_stat_ready || !path) return;
+
+    EnterCriticalSection(&g_stat_lock);
+    g_total_requests++;
+    for (i = 0; i < g_stat_count; ++i) {
+        if (strcmp(g_stats[i].path, path) == 0) {
+            g_stats[i].count++;
+            LeaveCriticalSection(&g_stat_lock);
+            return;
+        }
+    }
+    if (g_stat_count < MAX_STAT_PATHS) {
+        snprintf(g_stats[g_stat_count].path, sizeof(g_stats[g_stat_count].path),
+                 "%s", path);
+        g_stats[g_stat_count].count = 1;
+        g_stat_count++;
+    }
+    LeaveCriticalSection(&g_stat_lock);
+}
+
+/* 简单选择排序：按访问次数降序，次数相同按路径升序 */
+static void sort_stats(StatEntry *arr, int n)
+{
+    int i, j;
+    for (i = 0; i < n - 1; ++i) {
+        int best = i;
+        for (j = i + 1; j < n; ++j) {
+            if (arr[j].count != arr[best].count) {
+                if (arr[j].count > arr[best].count) best = j;
+            } else if (strcmp(arr[j].path, arr[best].path) < 0) {
+                best = j;
+            }
+        }
+        if (best != i) {
+            StatEntry tmp = arr[i];
+            arr[i]        = arr[best];
+            arr[best]     = tmp;
+        }
+    }
+}
+
+char *stats_render_html(void)
+{
+    StatEntry *snap = NULL;
+    long       total = 0;
+    int        n = 0, top, i;
+    size_t     cap = 16384, used = 0;
+    char      *html;
+    char       row[2048];
+
+    if (g_stat_ready) {
+        EnterCriticalSection(&g_stat_lock);
+        total = g_total_requests;
+        n     = g_stat_count;
+        if (n > 0) {
+            snap = (StatEntry *)malloc((size_t)n * sizeof(StatEntry));
+            if (snap) memcpy(snap, g_stats, (size_t)n * sizeof(StatEntry));
+            else n = 0;
+        }
+        LeaveCriticalSection(&g_stat_lock);
+    }
+
+    if (n > 1) sort_stats(snap, n);
+    top = (n < 10) ? n : 10;
+
+    html = (char *)malloc(cap);
+    if (!html) { free(snap); return NULL; }
+    html[0] = '\0';
+
+    snprintf(row, sizeof(row),
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+        "<title>访问统计 · MiniHttpd</title><style>"
+        "body{font-family:Consolas,'Microsoft YaHei',monospace;background:#f6f8fa;"
+        "color:#24292f;max-width:860px;margin:40px auto;padding:0 20px}"
+        ".card{background:#fff;border:1px solid #d0d7de;border-radius:10px;padding:24px}"
+        "h1{margin:0 0 8px;font-size:24px}.num{font-size:32px;color:#0969da;font-weight:700}"
+        "table{border-collapse:collapse;width:100%%;margin-top:16px;font-size:14px}"
+        "th,td{padding:8px 12px;border-bottom:1px solid #eaeef2;text-align:left}"
+        "th.cnt,td.cnt{text-align:right}a{color:#0969da;text-decoration:none}"
+        "a:hover{text-decoration:underline}small{color:#8c959f}</style></head><body>"
+        "<div class=\"card\"><h1>服务器访问统计（/stats）</h1>"
+        "<p>总请求数：<span class=\"num\">%ld</span>（已统计不同路径 %d 个）</p>"
+        "<h2>热门页面 Top 10</h2>"
+        "<table><tr><th>排名</th><th>请求路径</th><th class=\"cnt\">访问次数</th></tr>",
+        total, n);
+    append_text(html, cap, &used, row);
+
+    if (top == 0) {
+        append_text(html, cap, &used,
+            "<tr><td colspan=\"3\">暂无访问记录</td></tr>");
+    } else {
+        for (i = 0; i < top; ++i) {
+            char esc[512], enc[768];
+            html_escape(snap[i].path, esc, sizeof(esc));
+            url_encode(snap[i].path, enc, sizeof(enc));
+            snprintf(row, sizeof(row),
+                "<tr><td>#%d</td><td><a href=\"%s\">%s</a></td>"
+                "<td class=\"cnt\">%ld</td></tr>",
+                i + 1, enc, esc, snap[i].count);
+            append_text(html, cap, &used, row);
+        }
+    }
+
+    snprintf(row, sizeof(row),
+        "</table><p style=\"margin-top:20px\"><a href=\"/\">← 返回首页</a></p>"
+        "<small>MiniHttpd/2.0 · 扩展功能 /stats 实时统计</small></div></body></html>\n");
+    append_text(html, cap, &used, row);
+
+    free(snap);
+    return html;
+}

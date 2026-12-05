@@ -19,7 +19,7 @@
     <p>这个页面、样式表、脚本、图片都来自 <code>www/</code> 目录，
        经由 C 语言手写的 socket 服务程序返回给浏览器。服务器支持 GET / HEAD、
        六种以上 MIME 类型、目录浏览、404/403/400 错误页、三层路径穿越与设备名拦截、
-       16 线程固定线程池并发与访问日志。</p>
+       16 线程固定线程池并发、访问日志，以及扩展项「配置文件 server.conf」与「/stats 热门统计 Top10」。</p>
     <p class="hint" id="status">正在加载脚本…</p>
   </section>
 
@@ -32,6 +32,7 @@
       <a href="/img/photo.jpg">photo.jpg <span>image/jpeg</span></a>
       <a href="/sub/">sub/ <span>目录浏览</span></a>
       <a href="/img/">img/ <span>图片目录浏览</span></a>
+      <a href="/stats">/stats <span>访问统计 Top10</span></a>
       <a href="/no-such-file.html">404 演示 <span>Not Found</span></a>
       <a href="/app.js">app.js <span>application/javascript</span></a>
     </div>

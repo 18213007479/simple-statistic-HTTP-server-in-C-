@@ -38,4 +38,10 @@ void  log_close(void);
 void  log_access(const char *ip, const char *method, const char *path,
                  int status, long bytes);
 
+/* 访问统计（扩展项 4：/stats 总请求数与热门页面 Top10） */
+void  stats_init(void);
+void  stats_close(void);
+void  stats_record(const char *path);
+char *stats_render_html(void);
+
 #endif /* FILES_H */

@@ -159,7 +159,7 @@ def t_dir():
           code == 200 and b"page.html" in body, "code=%d" % code)
 
     _, _, home, _ = get("/")
-    check("(3) 首页不含失效 /stats 链接", b"/stats" not in home, "已清理无效链接")
+    check("(3) 首页包含可用 /stats 统计入口", b"/stats" in home, "已接入 /stats")
 
 
 def t_errors():
@@ -235,6 +235,69 @@ def t_concurrency():
           "%d/%d 成功，耗时 %.2fs" % (ok[0], n, cost))
 
 
+def t_stats():
+    code, h, body, _ = get("/stats")
+    text = body.decode("utf-8", errors="replace")
+    check("(扩展4) GET /stats 返回 200 且含总请求数与 Top10",
+          code == 200 and h.get("content-type", "").startswith("text/html")
+          and "总请求数" in text and "Top 10" in text and ">/<" in text,
+          "code=%d %d 字节" % (code, len(body)))
+    code2, h2, body2, _ = get("/stats", "HEAD")
+    check("(扩展4) HEAD /stats 返回 200 且正文为空",
+          code2 == 200 and len(body2) == 0 and int(h2.get("content-length", "0")) > 0,
+          "code=%d body=%d" % (code2, len(body2)))
+
+
+def t_config():
+    conf = os.path.join(REPO, "_tmp_test.conf")
+    tmplog = os.path.join(REPO, "_tmp_conf.log")
+    with open(conf, "w", encoding="utf-8") as f:
+        f.write("# temp test config\nport = 8102\nroot = www\nindex = about.html\nlog = _tmp_conf.log\n")
+
+    proc = None
+    proc2 = None
+    try:
+        proc = subprocess.Popen([EXE, "-c", conf], cwd=REPO,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(50):
+            try:
+                s = socket.create_connection(("127.0.0.1", 8102), timeout=0.2)
+                s.close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        req = b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8102\r\nConnection: close\r\n\r\n"
+        code, _, body, _ = raw_request(req, port=8102)
+        text = body.decode("utf-8", errors="replace")
+        check("(扩展3) 配置文件指定端口与默认首页生效",
+              code == 200 and "实现要点" in text,
+              "port=8102 index=about.html code=%d" % code)
+        stop(proc)
+        proc = None
+
+        proc2 = subprocess.Popen([EXE, "-c", conf, "-p", "8103"], cwd=REPO,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        for _ in range(50):
+            try:
+                s = socket.create_connection(("127.0.0.1", 8103), timeout=0.2)
+                s.close()
+                break
+            except OSError:
+                time.sleep(0.1)
+        req2 = b"GET / HTTP/1.1\r\nHost: 127.0.0.1:8103\r\nConnection: close\r\n\r\n"
+        code2, _, _, _ = raw_request(req2, port=8103)
+        check("(扩展3) 命令行参数 -p 覆盖配置文件端口",
+              code2 == 200, "override port=8103 code=%d" % code2)
+    finally:
+        if proc:
+            stop(proc)
+        if proc2:
+            stop(proc2)
+        for fp in (conf, tmplog):
+            if os.path.exists(fp):
+                os.remove(fp)
+
+
 def t_log():
     log = os.path.join(REPO, "access.log")
     if not os.path.exists(log):
@@ -281,10 +344,12 @@ def main():
         t_errors()
         t_traversal()
         t_concurrency()
+        t_stats()
     finally:
         time.sleep(0.3)
         stop(proc)
     t_log()                     # 服务器停了再读日志，避免读到写一半的行
+    t_config()                  # 单独启停验证配置文件与命令行覆盖
 
     passed = sum(1 for _, ok, _ in results if ok)
     total = len(results)
