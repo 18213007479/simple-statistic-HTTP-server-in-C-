@@ -35,7 +35,11 @@ C 语言程序设计大作业 · 第 8 题：**简易 HTTP 静态文件服务器
 │   └── stress_demo.py           答辩现场一键并发压测 + 穿越攻击 + 日志抽查脚本
 ├── docs/
 │   ├── DEFENSE_GUIDE.md         答辩通关指南（1 分钟全局图、3 人台词、高频 12 问）
-│   └── ARCHITECTURE.md          架构原理、固定线程池图解与路径安全报告素材
+│   ├── ARCHITECTURE.md          架构原理、固定线程池图解与路径安全报告素材
+│   ├── TUTORIAL_0_OVERVIEW.md   逐行精读教程 0：总览、5 个 C 前置小课堂与 14 步接力图
+│   ├── TUTORIAL_B_HTTP.md       逐行精读教程 B：成员 B（http.h + http.c + 5 道抽查题）
+│   ├── TUTORIAL_C_FILES_LOG.md  逐行精读教程 C：成员 C（files.h + files.c + 5 道抽查题）
+│   └── TUTORIAL_A_NET_POOL.md   逐行精读教程 A：成员 A（net.h + main.c + 5 道抽查题）
 ├── labs/threads/                配套线程基础实验（串行/并发、竞态、加锁、死锁）
 ├── build.bat                    Windows 一键编译
 └── run.bat                      Windows 一键启动
@@ -71,5 +75,10 @@ python tests\stress_demo.py
 ---
 
 ## 四、学习与答辩资料
-- **先看这一份**：[docs/DEFENSE_GUIDE.md](docs/DEFENSE_GUIDE.md) —— 专为 C/线程/算法基础较弱的同学整理的答辩速成指南与老师高频追问标准回答。
+- **零基础逐行精读教程（推荐按顺序看，可直接把 B/C 份发给组员）**：
+  - [docs/TUTORIAL_0_OVERVIEW.md](docs/TUTORIAL_0_OVERVIEW.md) —— 总览、三级知识标记、5 个基础 C 难点小课堂与 14 步请求接力表
+  - [docs/TUTORIAL_B_HTTP.md](docs/TUTORIAL_B_HTTP.md) —— 成员 B：`http.h` + `http.c` 逐行精读 + 5 道抽查题
+  - [docs/TUTORIAL_C_FILES_LOG.md](docs/TUTORIAL_C_FILES_LOG.md) —— 成员 C：`files.h` + `files.c` 逐行精读 + 5 道抽查题
+  - [docs/TUTORIAL_A_NET_POOL.md](docs/TUTORIAL_A_NET_POOL.md) —— 成员 A：`net.h` + `main.c` 逐行精读 + 5 道抽查题
+- **答辩速成**：[docs/DEFENSE_GUIDE.md](docs/DEFENSE_GUIDE.md) —— 1 分钟全局图、3 人台词与老师高频追问 12 问标准回答。
 - **写课程报告直接参考**：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) —— 包含整体架构图、固定线程池「叫号机 + 16 窗口」原理与三层路径安全防御报告素材。
