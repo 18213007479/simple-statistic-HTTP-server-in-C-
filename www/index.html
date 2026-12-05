@@ -10,16 +10,16 @@
 <div class="wrap">
   <header>
     <img src="/img/banner.png" alt="banner" class="banner">
-    <h1>MiniHttpd / 1.0</h1>
-    <p class="sub">C 语言课程大作业 · 第 8 题 · 简易 HTTP 静态文件服务器</p>
+    <h1>MiniHttpd / 2.0</h1>
+    <p class="sub">C 语言课程大作业 · 第 8 题 · 3 模块固定线程池 HTTP 静态文件服务器</p>
   </header>
 
   <section class="card">
     <h2>页面由我们自己写的服务器发出</h2>
     <p>这个页面、样式表、脚本、图片都来自 <code>www/</code> 目录，
        经由 C 语言手写的 socket 服务程序返回给浏览器。服务器支持 GET / HEAD、
-       六种以上 MIME 类型、目录浏览、404/403/400 错误页、路径穿越拦截、
-       多线程并发与访问日志。</p>
+       六种以上 MIME 类型、目录浏览、404/403/400 错误页、三层路径穿越与设备名拦截、
+       16 线程固定线程池并发与访问日志。</p>
     <p class="hint" id="status">正在加载脚本…</p>
   </section>
 
@@ -43,7 +43,7 @@
     <p><img src="/img/photo.jpg" alt="jpeg sample" class="sample"></p>
   </section>
 
-  <footer>MiniHttpd/1.0 · 三人组队 · 全部核心代码手写，未使用 HTTP 第三方库</footer>
+  <footer>MiniHttpd/2.0 · 三人三模块分工 · 全部核心代码手写，未使用 HTTP 第三方库</footer>
 </div>
 <script src="/app.js"></script>
 </body>

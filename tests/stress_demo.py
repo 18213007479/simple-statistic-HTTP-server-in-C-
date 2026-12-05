@@ -79,6 +79,8 @@ def demo_traversal():
         "/sub%2f..%2f..%2fetc/passwd",
         "/a.txt%00.jpg",
         "/note.txt.",
+        "/CON",
+        "/NUL.txt",
     ]
     for p in samples:
         req = ("GET %s HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"

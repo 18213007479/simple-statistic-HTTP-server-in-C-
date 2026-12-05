@@ -1,41 +1,52 @@
 /*
- * net.h —— 网络层接口（成员 A 负责，对应题库第 (1)(7) 条）
+ * net.h —— 公共平台头、基础宏与网络收发接口（成员 A 负责）
  * ===========================================================================
- * 把 Winsock2 的原始接口包装成 8 个清晰的函数，上层不需要直接操作
- * WSAStartup、sockaddr_in 或循环 send。
+ * 全项目只包含 3 个模块，严格对应 3 人分工：
+ *   成员 A：net.h   + main.c   （网络监听、16 线程固定线程池、主控分发）
+ *   成员 B：http.h  + http.c   （HTTP/1.1 请求解析、MIME 查表、响应发送）
+ *   成员 C：files.h + files.c  （三层路径安全、目录浏览 HTML、访问日志）
  */
 #ifndef NET_H
 #define NET_H
-#include "common.h"
 
-/* 表示一个客户端连接：套接字 + 客户端 IP 字符串（记日志用） */
+#ifndef WIN32_LEAN_AND_MEAN
+# define WIN32_LEAN_AND_MEAN
+#endif
+
+/* 顺序要求：winsock2.h 必须在 windows.h 之前 */
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <process.h>
+#include <io.h>
+#include <sys/stat.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <stdint.h>
+#include <time.h>
+#include <ctype.h>
+
+#define PATH_SEP             '\\'
+#define IS_DIR(st)           (((st).st_mode & _S_IFDIR) != 0)
+#define IS_REG(st)           (((st).st_mode & _S_IFREG) != 0)
+#define str_caseeq(a, b)     (_stricmp((a), (b)) == 0)
+#define str_ncaseeq(a, b, n) (_strnicmp((a), (b), (n)) == 0)
+
+/* 客户端连接：套接字 + 客户端 IP 字符串（记日志用） */
 typedef struct {
     SOCKET sock;
     char   ip[64];
 } Conn;
 
-/* 初始化与清理 Winsock2（程序启动/退出各调用一次） */
-int  net_init(void);
-void net_cleanup(void);
+/* 网络收发基础工具（实现在 main.c） */
+int  net_recv(SOCKET s, void *buf, size_t n);
+int  net_send_all(SOCKET s, const void *buf, size_t n);
 
-/* 在指定端口开始监听 TCP 连接（socket -> setsockopt -> bind -> listen）。
- * 成功返回监听套接字，失败返回 INVALID_SOCKET。 */
-SOCKET net_listen(unsigned short port, int backlog);
-
-/* 等待并接收一个客户端连接，把套接字和 IP 写入 out。成功返回 0，失败返回 -1。 */
-int net_accept(SOCKET srv, Conn *out);
-
-/* 设置收发超时（秒），避免慢速或断网连接长期占住工作线程。 */
-int net_set_timeout(SOCKET s, int seconds);
-
-/* 读取一次数据，返回实际收到的字节数；<= 0 表示连接关闭、超时或出错。 */
-int net_recv(SOCKET s, void *buf, size_t n);
-
-/* 把 buf 中的 n 个字节完整发出（内部自动循环处理部分发送）。
- * 成功返回 0，对端断开或出错返回 -1。 */
-int net_send_all(SOCKET s, const void *buf, size_t n);
-
-/* 关闭套接字 */
-void net_close(SOCKET s);
+/* 线程安全的时间格式化（实现在 main.c） */
+void time_now(char *buf, size_t n);   /* 本地时间：2026-12-05 15:30:00 */
+void time_http(char *buf, size_t n);  /* GMT 时间：Sat, 05 Dec 2026 07:30:00 GMT */
 
 #endif /* NET_H */

@@ -37,8 +37,8 @@ if not exist "src\main.c" (
     exit /b 1
 )
 
-echo [1/1] compiling 6 source files ...
-gcc -O2 -Wall -Wextra -std=c11 src\common.c src\net.c src\http.c src\serve.c src\logger.c src\main.c -o httpserver.exe -lws2_32
+echo [1/1] compiling 3 core modules (main.c / http.c / files.c) ...
+gcc -O2 -Wall -Wextra -std=c11 src\main.c src\http.c src\files.c -o httpserver.exe -lws2_32
 if errorlevel 1 (
     echo.
     echo [FAIL] build failed, read the messages above.

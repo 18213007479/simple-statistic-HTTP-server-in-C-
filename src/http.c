@@ -1,21 +1,14 @@
 /*
  * http.c —— HTTP/1.1 协议层实现（成员 B 负责）
  * ===========================================================================
- * 负责：
- *   1) URL 编解码、HTML 转义
- *   2) 请求行与请求头解析（http_parse）
- *   3) 静态文件扩展名 -> Content-Type 映射表（mime_of）
- *   4) 构造并发送 HTTP 响应头、错误页与文件正文
+ * 负责：URL 编解码、HTML 转义、请求行与请求头解析、MIME 查表、响应发送。
  */
 #include "http.h"
 
 /* ---------------------------------------------------------------------------
- * 一、URL 解码
- * ---------------------------------------------------------------------------
- * 浏览器会把空格、中文或特殊符号转成 %XX 十六进制形式发来。
- * 必须在做路径安全检查【之前】先解码，否则 %2e%2e 会绕过 ".." 检查。
- */
-static int hexval(char c)
+ * 一、URL 解码 / 编码 与 HTML 转义
+ * --------------------------------------------------------------------------- */
+static int hex_val(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -25,43 +18,72 @@ static int hexval(char c)
 
 int url_decode(const char *src, char *dst, size_t dstsz)
 {
-    size_t i = 0;
-    size_t o = 0;
+    size_t i = 0, o = 0;
 
     while (src[i] != '\0') {
         if (src[i] == '%') {
             int hi, lo, val;
             if (src[i + 1] == '\0' || src[i + 2] == '\0') return -1;
-            hi = hexval(src[i + 1]);
-            lo = hexval(src[i + 2]);
+            hi = hex_val(src[i + 1]);
+            lo = hex_val(src[i + 2]);
             if (hi < 0 || lo < 0) return -1;
 
-            /* 两个十六进制字符拼成 1 个字节，例如 %20 -> 2*16 + 0 = 32（空格） */
             val = hi * 16 + lo;
-            /* 拦截 %00 空字符截断攻击（如 /safe.txt%00.jpg） */
-            if (val == 0) return -1;
+            if (val == 0) return -1;        /* 拦 %00 空字节截断攻击 */
             if (o + 1 >= dstsz) return -1;
             dst[o++] = (char)val;
             i += 3;
         } else {
             if (o + 1 >= dstsz) return -1;
-            dst[o++] = src[i];
-            i++;
+            dst[o++] = src[i++];
         }
     }
     dst[o] = '\0';
     return 0;
 }
 
+void url_encode(const char *in, char *out, size_t outsz)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = 0;
+
+    for (; *in != '\0' && o + 4 < outsz; ++in) {
+        unsigned char c = (unsigned char)*in;
+        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/') {
+            out[o++] = (char)c;
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[c / 16];
+            out[o++] = hex[c % 16];
+        }
+    }
+    out[o] = '\0';
+}
+
+void html_escape(const char *in, char *out, size_t outsz)
+{
+    size_t o = 0;
+    for (; *in != '\0' && o + 8 < outsz; ++in) {
+        switch (*in) {
+        case '&':  memcpy(out + o, "&amp;",  5); o += 5; break;
+        case '<':  memcpy(out + o, "&lt;",   4); o += 4; break;
+        case '>':  memcpy(out + o, "&gt;",   4); o += 4; break;
+        case '"':  memcpy(out + o, "&quot;", 6); o += 6; break;
+        case '\'': memcpy(out + o, "&#39;",  5); o += 5; break;
+        default:   out[o++] = *in; break;
+        }
+    }
+    out[o] = '\0';
+}
+
 /* ---------------------------------------------------------------------------
- * 二、请求解析：请求行 + 请求头 + 拆分 ?query
+ * 二、HTTP 请求解析（请求行 + 请求头 + 拆 ?query + URL 解码）
  * --------------------------------------------------------------------------- */
 static int parse_request_line(char *line, HttpRequest *r)
 {
     char  *sp1, *sp2, *method, *target, *ver;
     size_t i, n;
 
-    /* 请求行固定由两个空格分成三段：方法 路径 版本 */
     sp1 = strchr(line, ' ');
     if (!sp1) return -1;
     *sp1 = '\0';
@@ -74,34 +96,27 @@ static int parse_request_line(char *line, HttpRequest *r)
     target = sp1 + 1;
     ver    = sp2 + 1;
 
-    /* 1. 方法名：非空且全为英文字母 */
     n = strlen(method);
     if (n == 0 || n >= sizeof(r->method)) return -1;
-    for (i = 0; i < n; ++i) {
+    for (i = 0; i < n; ++i)
         if (!isalpha((unsigned char)method[i])) return -1;
-    }
     memcpy(r->method, method, n + 1);
 
-    /* 2. 请求目标：必须以 '/' 开头，不能含控制字符或多余空格 */
     n = strlen(target);
     if (n == 0 || n >= sizeof(r->target) || target[0] != '/') return -1;
-    for (i = 0; i < n; ++i) {
+    for (i = 0; i < n; ++i)
         if (iscntrl((unsigned char)target[i]) || target[i] == ' ') return -1;
-    }
     memcpy(r->target, target, n + 1);
 
-    /* 3. 协议版本：只接受 HTTP/1.0 或 HTTP/1.1 */
-    n = strlen(ver);
-    if (n == 0 || n >= sizeof(r->version)) return -1;
     if (strcmp(ver, "HTTP/1.1") != 0 && strcmp(ver, "HTTP/1.0") != 0) return -1;
-    memcpy(r->version, ver, n + 1);
+    snprintf(r->version, sizeof(r->version), "%s", ver);
     return 0;
 }
 
 static int parse_header_line(char *line, HttpRequest *r)
 {
-    char *colon = strchr(line, ':');
-    char *name, *val;
+    char  *colon = strchr(line, ':');
+    char  *name, *val;
     size_t i;
 
     if (!colon || colon == line) return -1;
@@ -109,17 +124,13 @@ static int parse_header_line(char *line, HttpRequest *r)
     name = line;
     val  = colon + 1;
 
-    /* 请求头名称里不能包含空格或控制字符 */
-    for (i = 0; name[i] != '\0'; ++i) {
+    for (i = 0; name[i] != '\0'; ++i)
         if (name[i] == ' ' || name[i] == '\t' || iscntrl((unsigned char)name[i]))
             return -1;
-    }
 
-    /* 跳过冒号后面的空白 */
     while (*val == ' ' || *val == '\t') ++val;
 
-    r->header_count++;
-    if (r->header_count > 64) return -1;
+    if (++r->header_count > 64) return -1;
 
     if (str_caseeq(name, "Host")) {
         snprintf(r->host, sizeof(r->host), "%s", val);
@@ -155,15 +166,13 @@ static int split_target_query(HttpRequest *r)
     }
 
     if (url_decode(rawpath, r->path, sizeof(r->path)) != 0) return -1;
-    if (r->path[0] != '/') return -1;
-    return 0;
+    return (r->path[0] == '/') ? 0 : -1;
 }
 
 int http_parse(const char *raw, size_t len, HttpRequest *r)
 {
     char *buf, *cur;
-    int   first     = 1;
-    int   found_end = 0;
+    int   first = 1, found_end = 0;
 
     memset(r, 0, sizeof(*r));
     if (len == 0 || len > HTTP_MAX_RAW) return -1;
@@ -183,7 +192,7 @@ int http_parse(const char *raw, size_t len, HttpRequest *r)
             if (parse_request_line(cur, r) != 0) { free(buf); return -1; }
             first = 0;
         } else if (*cur == '\0') {
-            found_end = 1;     /* 遇到空行，表示请求头完整结束 */
+            found_end = 1;
             break;
         } else {
             if (parse_header_line(cur, r) != 0) { free(buf); return -1; }
@@ -197,101 +206,59 @@ int http_parse(const char *raw, size_t len, HttpRequest *r)
 }
 
 /* ---------------------------------------------------------------------------
- * 三、MIME 类型查表
+ * 三、MIME 查表（14 种常用扩展名，覆盖作业要求的 html/css/js/jpg/png/txt）
  * --------------------------------------------------------------------------- */
-typedef struct {
-    const char *ext;
-    const char *mime;
-} MimeEnt;
+typedef struct { const char *ext; const char *mime; } MimeEnt;
 
 static const MimeEnt g_mime[] = {
-    { ".html", "text/html; charset=utf-8"               },
-    { ".htm",  "text/html; charset=utf-8"               },
-    { ".css",  "text/css; charset=utf-8"                },
-    { ".js",   "application/javascript; charset=utf-8"  },
-    { ".txt",  "text/plain; charset=utf-8"              },
-    { ".log",  "text/plain; charset=utf-8"              },
-    { ".jpg",  "image/jpeg"                             },
-    { ".jpeg", "image/jpeg"                             },
-    { ".png",  "image/png"                              },
-    { ".gif",  "image/gif"                              },
-    { ".ico",  "image/x-icon"                           },
-    { ".svg",  "image/svg+xml"                          },
-    { ".json", "application/json; charset=utf-8"        },
-    { ".pdf",  "application/pdf"                        }
+    { ".html", "text/html; charset=utf-8"              },
+    { ".htm",  "text/html; charset=utf-8"              },
+    { ".css",  "text/css; charset=utf-8"               },
+    { ".js",   "application/javascript; charset=utf-8" },
+    { ".txt",  "text/plain; charset=utf-8"             },
+    { ".log",  "text/plain; charset=utf-8"             },
+    { ".jpg",  "image/jpeg"                            },
+    { ".jpeg", "image/jpeg"                            },
+    { ".png",  "image/png"                             },
+    { ".gif",  "image/gif"                             },
+    { ".ico",  "image/x-icon"                          },
+    { ".svg",  "image/svg+xml"                         },
+    { ".json", "application/json; charset=utf-8"       },
+    { ".pdf",  "application/pdf"                       }
 };
 
 const char *mime_of(const char *path)
 {
-    const char *slash1 = strrchr(path, '/');
-    const char *slash2 = strrchr(path, '\\');
-    const char *base   = path;
+    const char *s1   = strrchr(path, '/');
+    const char *s2   = strrchr(path, '\\');
+    const char *base = path;
     const char *dot;
     size_t i;
 
-    /* 只在最后一段文件名里找 '.'，防止父目录名里的点（如 v1.0）误匹配 */
-    if (slash1 && slash1 + 1 > base) base = slash1 + 1;
-    if (slash2 && slash2 + 1 > base) base = slash2 + 1;
+    if (s1 && s1 + 1 > base) base = s1 + 1;
+    if (s2 && s2 + 1 > base) base = s2 + 1;
 
     dot = strrchr(base, '.');
     if (!dot) return "application/octet-stream";
 
-    for (i = 0; i < sizeof(g_mime) / sizeof(g_mime[0]); ++i) {
+    for (i = 0; i < sizeof(g_mime) / sizeof(g_mime[0]); ++i)
         if (str_caseeq(dot, g_mime[i].ext)) return g_mime[i].mime;
-    }
     return "application/octet-stream";
 }
 
 /* ---------------------------------------------------------------------------
- * 四、编码工具与响应发送
+ * 四、HTTP 响应发送
  * --------------------------------------------------------------------------- */
-void html_escape(const char *in, char *out, size_t outsz)
-{
-    size_t o = 0;
-    for (; *in != '\0' && o + 8 < outsz; ++in) {
-        switch (*in) {
-        case '&':  memcpy(out + o, "&amp;",  5); o += 5; break;
-        case '<':  memcpy(out + o, "&lt;",   4); o += 4; break;
-        case '>':  memcpy(out + o, "&gt;",   4); o += 4; break;
-        case '"':  memcpy(out + o, "&quot;", 6); o += 6; break;
-        case '\'': memcpy(out + o, "&#39;",  5); o += 5; break;
-        default:   out[o++] = *in; break;
-        }
-    }
-    out[o] = '\0';
-}
-
-void url_encode(const char *in, char *out, size_t outsz)
-{
-    static const char hex[] = "0123456789ABCDEF";
-    size_t o = 0;
-
-    for (; *in != '\0' && o + 4 < outsz; ++in) {
-        unsigned char c = (unsigned char)*in;
-        if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~' || c == '/') {
-            out[o++] = (char)c;
-        } else {
-            out[o++] = '%';
-            out[o++] = hex[c / 16];   /* 高 4 位 */
-            out[o++] = hex[c % 16];   /* 低 4 位 */
-        }
-    }
-    out[o] = '\0';
-}
-
 int http_send_head(SOCKET s, int code, const char *reason,
                    const char *ctype, long length, const char *extra)
 {
-    char date[64];
-    char hdr[2048];
+    char date[64], hdr[2048];
     int  n;
 
     time_http(date, sizeof(date));
-
-    /* 基本要求版固定返回 Connection: close（每连接只处理一次请求） */
     n = snprintf(hdr, sizeof(hdr),
         "HTTP/1.1 %d %s\r\n"
-        "Server: MiniHttpd/1.0\r\n"
+        "Server: MiniHttpd/2.0\r\n"
         "Date: %s\r\n"
         "Content-Type: %s\r\n"
         "Content-Length: %ld\r\n"
@@ -305,34 +272,6 @@ int http_send_head(SOCKET s, int code, const char *reason,
 
     if (n < 0 || (size_t)n >= sizeof(hdr)) return -1;
     return net_send_all(s, hdr, (size_t)n);
-}
-
-int http_send_error(SOCKET s, int code, const char *reason,
-                    const char *detail, int head_only, const char *extra)
-{
-    char esc[1024];
-    char body[2048];
-    int  n;
-
-    html_escape(detail ? detail : "", esc, sizeof(esc));
-    n = snprintf(body, sizeof(body),
-        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
-        "<title>%d %s</title><style>"
-        "body{font-family:Consolas,'Microsoft YaHei',monospace;background:#f7f8fa;"
-        "color:#24292f;margin:0;padding:60px;text-align:center}"
-        "h1{font-size:64px;margin:0;color:#d1242f}"
-        "p{font-size:16px;color:#57606a}"
-        "hr{border:0;border-top:1px solid #d0d7de;margin:28px auto;width:420px}"
-        "small{color:#8c959f}</style></head><body>"
-        "<h1>%d</h1><h2>%s</h2><p>%s</p><hr>"
-        "<small>MiniHttpd/1.0 · C 语言课程大作业 第8题</small>"
-        "</body></html>\n", code, reason, code, reason, esc);
-
-    if (n < 0 || (size_t)n >= sizeof(body)) return -1;
-    if (http_send_head(s, code, reason, "text/html; charset=utf-8",
-                       (long)n, extra) != 0) return -1;
-    if (http_send_body(s, body, (size_t)n, head_only) != 0) return -1;
-    return n;
 }
 
 int http_send_body(SOCKET s, const char *body, size_t len, int head_only)
@@ -355,4 +294,31 @@ int http_send_file(SOCKET s, FILE *fp, long length, int head_only)
         left -= (long)got;
     }
     return 0;
+}
+
+int http_send_error(SOCKET s, int code, const char *reason,
+                    const char *detail, int head_only, const char *extra)
+{
+    char esc[1024], body[2048];
+    int  n;
+
+    html_escape(detail ? detail : "", esc, sizeof(esc));
+    n = snprintf(body, sizeof(body),
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+        "<title>%d %s</title><style>"
+        "body{font-family:Consolas,'Microsoft YaHei',monospace;background:#f7f8fa;"
+        "color:#24292f;margin:0;padding:60px;text-align:center}"
+        "h1{font-size:64px;margin:0;color:#d1242f}"
+        "p{font-size:16px;color:#57606a}"
+        "hr{border:0;border-top:1px solid #d0d7de;margin:28px auto;width:420px}"
+        "small{color:#8c959f}</style></head><body>"
+        "<h1>%d</h1><h2>%s</h2><p>%s</p><hr>"
+        "<small>MiniHttpd/2.0 · C 语言课程大作业 第8题</small>"
+        "</body></html>\n", code, reason, code, reason, esc);
+
+    if (n < 0 || (size_t)n >= sizeof(body)) return -1;
+    if (http_send_head(s, code, reason, "text/html; charset=utf-8",
+                       (long)n, extra) != 0) return -1;
+    if (http_send_body(s, body, (size_t)n, head_only) != 0) return -1;
+    return n;
 }

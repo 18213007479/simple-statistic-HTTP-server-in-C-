@@ -1,52 +1,110 @@
 /*
- * main.c —— 服务器主控与请求分发（成员 A 负责，对应题库第 (1)(7) 条）
+ * main.c —— 网络监听、16 线程固定线程池与主控分发（成员 A 负责）
  * ===========================================================================
- * 只实现题库「基本功能要求」8 条，流程是一条直线：
- *   解析参数 -> 初始化网络/根目录/日志 -> 监听端口 -> 主循环 accept
- *   -> 每个连接开一个工作线程（带并发上限保护）
- *   -> 工作线程：收请求头 -> http_parse -> serve_resolve -> 发响应 -> 写日志 -> 关闭
+ * 架构亮点：
+ *   主线程只做 accept() 把新连接放进环形队列（叫号机），
+ *   16 个常驻工作线程用信号量领号、并行处理 HTTP 请求，
+ *   避免了高并发时反复创建/销毁线程的开销，并支持 Ctrl+C 优雅退出。
  */
-#include "common.h"
 #include "net.h"
 #include "http.h"
-#include "serve.h"
-#include "logger.h"
+#include "files.h"
 
-#define CONN_TIMEOUT_SEC  10      /* 单连接收发超时（秒） */
-#define MAX_WORKERS       256     /* 并发工作线程数上限，防止极端压测把内存耗尽 */
+#define CONN_TIMEOUT_SEC  10
+#define POOL_THREADS      16      /* 常驻工作线程数 */
+#define QUEUE_CAP         256     /* 连接等待队列容量 */
 
-static ServerConfig   g_cfg;
-static volatile int   g_running        = 1;
-static volatile LONG  g_active_workers = 0;
-static SOCKET         g_listen_sock    = INVALID_SOCKET;
+static FileServerConfig g_cfg;
+static volatile int     g_running     = 1;
+static SOCKET           g_listen_sock = INVALID_SOCKET;
 
-/* Ctrl+C 退出处理：关闭监听套接字唤醒阻塞在 accept() 的主线程 */
-static BOOL WINAPI console_handler(DWORD type)
+/* ---------------------------------------------------------------------------
+ * 一、基础网络收发与时间格式化（供 http.c / files.c 共同调用）
+ * --------------------------------------------------------------------------- */
+int net_recv(SOCKET s, void *buf, size_t n)
 {
-    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
-        g_running = 0;
-        if (g_listen_sock != INVALID_SOCKET) {
-            net_close(g_listen_sock);
-            g_listen_sock = INVALID_SOCKET;
-        }
-        return TRUE;
-    }
-    return FALSE;
+    int want = (n > 65536) ? 65536 : (int)n;
+    return (int)recv(s, (char *)buf, want, 0);
 }
 
-static void usage(const char *prog)
+int net_send_all(SOCKET s, const void *buf, size_t n)
 {
-    printf("用法: %s [选项]\n"
-           "  -p <端口>   监听端口（默认 8080）\n"
-           "  -r <目录>   网站根目录（默认 ./www）\n"
-           "  -l <文件>   访问日志（默认 access.log，追加写）\n"
-           "  -h          显示本帮助\n", prog);
+    const char *p    = (const char *)buf;
+    size_t      left = n;
+
+    while (left > 0) {
+        int chunk = (int)(left > 8192 ? 8192 : left);
+        int sent  = (int)send(s, p, chunk, 0);
+        if (sent <= 0) return -1;
+        p    += sent;
+        left -= (size_t)sent;
+    }
+    return 0;
+}
+
+void time_now(char *buf, size_t n)
+{
+    time_t    t = time(NULL);
+    struct tm tmv;
+    if (localtime_s(&tmv, &t) != 0) { snprintf(buf, n, "1970-01-01 00:00:00"); return; }
+    strftime(buf, n, "%Y-%m-%d %H:%M:%S", &tmv);
+}
+
+void time_http(char *buf, size_t n)
+{
+    time_t    t = time(NULL);
+    struct tm tmv;
+    if (gmtime_s(&tmv, &t) != 0) { snprintf(buf, n, "Thu, 01 Jan 1970 00:00:00 GMT"); return; }
+    strftime(buf, n, "%a, %d %b %Y %H:%M:%S GMT", &tmv);
 }
 
 /* ---------------------------------------------------------------------------
- * 处理一个已经解析好的请求，返回 HTTP 状态码并通过 *bytes 传出正文字节数
+ * 二、TCP 监听与连接超时
  * --------------------------------------------------------------------------- */
-static int handle_request(Conn *c, const HttpRequest *req, long *bytes)
+static SOCKET create_listen_socket(unsigned short port, int backlog)
+{
+    SOCKET             srv;
+    struct sockaddr_in addr;
+    int                on = 1;
+
+    srv = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (srv == INVALID_SOCKET) {
+        fprintf(stderr, "[net] socket() 失败（错误码 %d）\n", WSAGetLastError());
+        return INVALID_SOCKET;
+    }
+
+    (void)setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
+
+    memset(&addr, 0, sizeof(addr));
+    addr.sin_family      = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    addr.sin_port        = htons(port);
+
+    if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        fprintf(stderr, "[net] bind(%u) 失败（错误码 %d）：端口可能已被占用\n",
+                (unsigned)port, WSAGetLastError());
+        closesocket(srv);
+        return INVALID_SOCKET;
+    }
+    if (listen(srv, backlog) < 0) {
+        fprintf(stderr, "[net] listen() 失败（错误码 %d）\n", WSAGetLastError());
+        closesocket(srv);
+        return INVALID_SOCKET;
+    }
+    return srv;
+}
+
+static void set_socket_timeout(SOCKET s, int seconds)
+{
+    DWORD ms = (DWORD)seconds * 1000;
+    (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
+    (void)setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&ms, sizeof(ms));
+}
+
+/* ---------------------------------------------------------------------------
+ * 三、单连接 HTTP 请求处理流程
+ * --------------------------------------------------------------------------- */
+static int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
 {
     char  full[2048], mime[128];
     int   head_only = strcmp(req->method, "HEAD") == 0;
@@ -56,7 +114,6 @@ static int handle_request(Conn *c, const HttpRequest *req, long *bytes)
 
     *bytes = 0;
 
-    /* 1. 方法检查：只支持 GET 和 HEAD，其他方法回 405 */
     if (strcmp(req->method, "GET") != 0 && !head_only) {
         n = http_send_error(c->sock, 405, "Method Not Allowed",
                             "本服务器仅支持 GET 与 HEAD 方法", head_only,
@@ -65,12 +122,10 @@ static int handle_request(Conn *c, const HttpRequest *req, long *bytes)
         return 405;
     }
 
-    /* 2. 路径映射与安全拦截 */
-    rc = serve_resolve(&g_cfg, req->path, full, sizeof(full), mime, sizeof(mime));
+    rc = files_resolve(&g_cfg, req->path, full, sizeof(full), mime, sizeof(mime));
 
-    /* 3. 目录浏览 */
     if (rc == 1) {
-        char *html = serve_dir_page(req->path, full);
+        char *html = files_render_dir(req->path, full);
         if (!html) {
             n = http_send_error(c->sock, 500, "Internal Server Error",
                                 "目录列表生成失败", head_only, NULL);
@@ -87,14 +142,12 @@ static int handle_request(Conn *c, const HttpRequest *req, long *bytes)
         return 200;
     }
 
-    /* 4. 错误状态码（403 / 404 / 500） */
     if (rc != 0) {
-        int         code   = (rc == 403) ? 403 : (rc == 404) ? 404 : 500;
-        const char *reason = (rc == 403) ? "Forbidden" :
-                             (rc == 404) ? "Not Found" : "Internal Server Error";
+        int         code   = (rc == 403) ? 403 : 404;
+        const char *reason = (rc == 403) ? "Forbidden" : "Not Found";
         const char *hint   = (rc == 403) ?
-            "路径被拒绝或文件不可读（路径穿越请求已被安全模块拦截）" :
-            (rc == 404 ? "请求的文件在网站根目录下不存在" : "服务器内部错误");
+            "路径被拒绝或文件不可读（路径穿越或非法设备名已被安全模块拦截）" :
+            "请求的文件在网站根目录下不存在";
         char detail[HTTP_MAX_TARGET + 256];
 
         snprintf(detail, sizeof(detail), "%s。请求路径：%s", hint, req->target);
@@ -103,7 +156,6 @@ static int handle_request(Conn *c, const HttpRequest *req, long *bytes)
         return code;
     }
 
-    /* 5. 返回静态文件 */
     fp = fopen(full, "rb");
     if (!fp) {
         n = http_send_error(c->sock, 403, "Forbidden",
@@ -128,25 +180,20 @@ static int handle_request(Conn *c, const HttpRequest *req, long *bytes)
     return 200;
 }
 
-/* 在已读数据里查找 "\r\n\r\n"，返回请求头总长度；还没收全则返回 0 */
 static size_t find_eoh(const char *buf, size_t used)
 {
     size_t i;
     if (used < 4) return 0;
-    for (i = 0; i + 3 < used; ++i) {
+    for (i = 0; i + 3 < used; ++i)
         if (buf[i] == '\r' && buf[i + 1] == '\n' &&
-            buf[i + 2] == '\r' && buf[i + 3] == '\n') {
+            buf[i + 2] == '\r' && buf[i + 3] == '\n')
             return i + 4;
-        }
-    }
     return 0;
 }
 
-/* 循环接收直到看全请求头（\r\n\r\n），返回头长度；出错/超时/超限返回 0 */
 static size_t recv_http_header(SOCKET s, char *buf, size_t cap, size_t *out_used)
 {
     size_t used = 0;
-
     while (used < cap - 1) {
         int    n = net_recv(s, buf + used, cap - 1 - used);
         size_t eoh;
@@ -154,76 +201,175 @@ static size_t recv_http_header(SOCKET s, char *buf, size_t cap, size_t *out_used
         used += (size_t)n;
         buf[used] = '\0';
         eoh = find_eoh(buf, used);
-        if (eoh != 0) {
-            *out_used = used;
-            return eoh;
-        }
+        if (eoh != 0) { *out_used = used; return eoh; }
     }
     *out_used = used;
     return 0;
 }
 
-/* ---------------------------------------------------------------------------
- * 工作线程函数（Windows _beginthreadex 规定签名：unsigned __stdcall fn(void *)）
- * --------------------------------------------------------------------------- */
-static unsigned __stdcall client_worker(void *arg)
+static void handle_connection(const Conn *c)
 {
-    Conn  *c = (Conn *)arg;
     char   buf[HTTP_MAX_RAW + 1];
     size_t used = 0, eoh;
 
-    net_set_timeout(c->sock, CONN_TIMEOUT_SEC);
+    set_socket_timeout(c->sock, CONN_TIMEOUT_SEC);
     eoh = recv_http_header(c->sock, buf, sizeof(buf), &used);
 
     if (eoh == 0) {
-        /* 仅当客户端确实发了数据却没发完/超长时才回 400 并记日志 */
         if (used > 0) {
             int n = http_send_error(c->sock, 400, "Bad Request",
                                     "请求头不完整或超过服务器上限", 0, NULL);
-            logger_access(c->ip, "-", "-", 400, n > 0 ? (long)n : 0);
+            log_access(c->ip, "-", "-", 400, n > 0 ? (long)n : 0);
         }
     } else {
         HttpRequest req;
         long        bytes = 0;
-
         buf[eoh] = '\0';
         if (http_parse(buf, eoh, &req) != 0) {
             int n = http_send_error(c->sock, 400, "Bad Request",
                                     "请求行或请求头格式非法", 0, NULL);
-            logger_access(c->ip, "-", "-", 400, n > 0 ? (long)n : 0);
+            log_access(c->ip, "-", "-", 400, n > 0 ? (long)n : 0);
         } else {
             int status = handle_request(c, &req, &bytes);
-            logger_access(c->ip, req.method, req.target, status, bytes);
+            log_access(c->ip, req.method, req.target, status, bytes);
         }
     }
+    closesocket(c->sock);
+}
 
-    net_close(c->sock);
-    free(c);
-    InterlockedDecrement(&g_active_workers);
+/* ---------------------------------------------------------------------------
+ * 四、固定线程池（16 常驻线程 + 环形队列 + 信号量 + 临界区）
+ * --------------------------------------------------------------------------- */
+static Conn             g_queue[QUEUE_CAP];
+static int              g_q_head  = 0;
+static int              g_q_tail  = 0;
+static int              g_q_count = 0;
+static CRITICAL_SECTION g_q_lock;
+static HANDLE           g_q_sem   = NULL;
+static HANDLE           g_workers[POOL_THREADS];
+
+static int pool_push(Conn conn)
+{
+    EnterCriticalSection(&g_q_lock);
+    if (g_q_count >= QUEUE_CAP) {
+        LeaveCriticalSection(&g_q_lock);
+        return -1;
+    }
+    g_queue[g_q_tail] = conn;
+    g_q_tail = (g_q_tail + 1) % QUEUE_CAP;
+    g_q_count++;
+    LeaveCriticalSection(&g_q_lock);
+
+    ReleaseSemaphore(g_q_sem, 1, NULL);   /* 叫号机发出一张新号 */
     return 0;
+}
+
+static int pool_pop(Conn *out)
+{
+    for (;;) {
+        WaitForSingleObject(g_q_sem, INFINITE);  /* 没任务时原地休眠，不占 CPU */
+        EnterCriticalSection(&g_q_lock);
+        if (g_q_count > 0) {
+            *out = g_queue[g_q_head];
+            g_q_head = (g_q_head + 1) % QUEUE_CAP;
+            g_q_count--;
+            LeaveCriticalSection(&g_q_lock);
+            return 1;
+        }
+        LeaveCriticalSection(&g_q_lock);
+        if (!g_running) return 0;                /* 收到停机信号且队列已空，退出 */
+    }
+}
+
+static unsigned __stdcall pool_worker(void *arg)
+{
+    Conn c;
+    (void)arg;
+    while (pool_pop(&c)) {
+        handle_connection(&c);
+    }
+    return 0;
+}
+
+static int pool_init(void)
+{
+    int i;
+    InitializeCriticalSection(&g_q_lock);
+    g_q_sem = CreateSemaphoreA(NULL, 0, QUEUE_CAP + POOL_THREADS, NULL);
+    if (!g_q_sem) { DeleteCriticalSection(&g_q_lock); return -1; }
+
+    for (i = 0; i < POOL_THREADS; ++i) {
+        uintptr_t h = _beginthreadex(NULL, 0, pool_worker, NULL, 0, NULL);
+        if (h == 0) {
+            int k;
+            g_running = 0;
+            ReleaseSemaphore(g_q_sem, i, NULL);
+            for (k = 0; k < i; ++k) {
+                WaitForSingleObject(g_workers[k], 2000);
+                CloseHandle(g_workers[k]);
+            }
+            CloseHandle(g_q_sem);
+            DeleteCriticalSection(&g_q_lock);
+            return -1;
+        }
+        g_workers[i] = (HANDLE)h;
+    }
+    return 0;
+}
+
+static void pool_shutdown(void)
+{
+    int i;
+    ReleaseSemaphore(g_q_sem, POOL_THREADS, NULL);
+    WaitForMultipleObjects(POOL_THREADS, g_workers, TRUE, 3000);
+    for (i = 0; i < POOL_THREADS; ++i) CloseHandle(g_workers[i]);
+    CloseHandle(g_q_sem);
+    DeleteCriticalSection(&g_q_lock);
+}
+
+/* ---------------------------------------------------------------------------
+ * 五、Ctrl+C 退出与主入口
+ * --------------------------------------------------------------------------- */
+static BOOL WINAPI console_handler(DWORD type)
+{
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
+        g_running = 0;
+        if (g_listen_sock != INVALID_SOCKET) {
+            closesocket(g_listen_sock);
+            g_listen_sock = INVALID_SOCKET;
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void usage(const char *prog)
+{
+    printf("用法: %s [选项]\n"
+           "  -p <端口>   监听端口（默认 8080）\n"
+           "  -r <目录>   网站根目录（默认 ./www）\n"
+           "  -l <文件>   访问日志（默认 access.log，追加写）\n"
+           "  -h          显示本帮助\n", prog);
 }
 
 int main(int argc, char **argv)
 {
-    int    port = 8080;
-    char   root_in[1024];
-    char   log_path[1024];
-    int    i;
-    SOCKET srv;
+    WSADATA wsa;
+    int     port = 8080, i;
+    char    root_in[1024]  = "./www";
+    char    log_path[1024] = "access.log";
+    SOCKET  srv;
 
-    snprintf(root_in,  sizeof(root_in),  "./www");
-    snprintf(log_path, sizeof(log_path), "access.log");
     snprintf(g_cfg.index_file, sizeof(g_cfg.index_file), "index.html");
 
-    /* 1. 解析命令行参数 */
     for (i = 1; i < argc; ++i) {
-        if (strcmp(argv[i], "-p") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "-p") == 0 && i + 1 < argc)
             port = atoi(argv[++i]);
-        } else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc) {
+        else if (strcmp(argv[i], "-r") == 0 && i + 1 < argc)
             snprintf(root_in, sizeof(root_in), "%s", argv[++i]);
-        } else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc) {
+        else if (strcmp(argv[i], "-l") == 0 && i + 1 < argc)
             snprintf(log_path, sizeof(log_path), "%s", argv[++i]);
-        } else if (strcmp(argv[i], "-h") == 0) {
+        else if (strcmp(argv[i], "-h") == 0) {
             usage(argv[0]);
             return 0;
         } else {
@@ -237,79 +383,75 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    /* 2. 初始化网络、网站根目录与日志 */
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCtrlHandler(console_handler, TRUE);
 
-    if (net_init() != 0) return 1;
-    if (serve_init_root(root_in, &g_cfg) != 0) {
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        fprintf(stderr, "[net] WSAStartup 失败（错误码 %d）\n", WSAGetLastError());
+        return 1;
+    }
+    if (files_init_root(root_in, &g_cfg) != 0) {
         fprintf(stderr, "网站根目录无效或不存在: %s\n", root_in);
-        net_cleanup();
+        WSACleanup();
         return 1;
     }
-    if (logger_init(log_path) != 0) {
-        net_cleanup();
-        return 1;
-    }
+    if (log_init(log_path) != 0) { WSACleanup(); return 1; }
 
-    srv = net_listen((unsigned short)port, 128);
-    if (srv == INVALID_SOCKET) {
-        logger_close();
-        net_cleanup();
-        return 1;
-    }
+    srv = create_listen_socket((unsigned short)port, 128);
+    if (srv == INVALID_SOCKET) { log_close(); WSACleanup(); return 1; }
     g_listen_sock = srv;
 
+    if (pool_init() != 0) {
+        fprintf(stderr, "[pool] 线程池初始化失败\n");
+        closesocket(srv);
+        log_close();
+        WSACleanup();
+        return 1;
+    }
+
     printf("==========================================================\n");
-    printf("  MiniHttpd/1.0  简易 HTTP 静态文件服务器（第8题 基本要求版）\n");
+    printf("  MiniHttpd/2.0  简易 HTTP 静态文件服务器（3 模块线程池版）\n");
     printf("----------------------------------------------------------\n");
     printf("  监听端口   : %d\n", port);
     printf("  网站根目录 : %s\n", g_cfg.root);
     printf("  默认首页   : %s\n", g_cfg.index_file);
     printf("  访问日志   : %s\n", log_path);
-    printf("  并发模型   : 每连接一线程（上限 %d）\n", MAX_WORKERS);
+    printf("  并发模型   : 固定线程池（%d 线程 / 队列容量 %d）\n", POOL_THREADS, QUEUE_CAP);
     printf("  浏览器访问 : http://127.0.0.1:%d/\n", port);
     printf("  按 Ctrl+C 停止\n");
     printf("==========================================================\n");
     fflush(stdout);
 
-    /* 3. 主循环：只负责 accept，收发全部交给工作线程 */
     while (g_running) {
-        Conn *c = (Conn *)malloc(sizeof(Conn));
-        if (!c) { Sleep(10); continue; }
+        struct sockaddr_in peer;
+        int                plen = (int)sizeof(peer);
+        SOCKET             cli  = accept(srv, (struct sockaddr *)&peer, &plen);
+        Conn               conn;
 
-        if (net_accept(srv, c) != 0) {
-            free(c);
+        if (cli == INVALID_SOCKET) {
             if (!g_running) break;
             continue;
         }
 
-        if (InterlockedIncrement(&g_active_workers) > MAX_WORKERS) {
-            InterlockedDecrement(&g_active_workers);
-            http_send_error(c->sock, 503, "Service Unavailable",
-                            "服务器当前并发连接数已达上限，请稍后重试", 0, NULL);
-            logger_access(c->ip, "-", "-", 503, 0);
-            net_close(c->sock);
-            free(c);
-            continue;
-        }
+        conn.sock = cli;
+        if (inet_ntop(AF_INET, &peer.sin_addr, conn.ip, sizeof(conn.ip)) == NULL)
+            snprintf(conn.ip, sizeof(conn.ip), "0.0.0.0");
 
-        if (thread_spawn(client_worker, c) != 0) {
-            InterlockedDecrement(&g_active_workers);
-            net_close(c->sock);
-            free(c);
+        if (pool_push(conn) != 0) {
+            http_send_error(cli, 503, "Service Unavailable",
+                            "服务器请求队列已满，请稍后重试", 0, NULL);
+            log_access(conn.ip, "-", "-", 503, 0);
+            closesocket(cli);
         }
     }
 
-    printf("\n正在等待活跃连接结束...\n");
+    printf("\n正在等待线程池处理完剩余请求...\n");
     if (g_listen_sock != INVALID_SOCKET) {
-        net_close(g_listen_sock);
+        closesocket(g_listen_sock);
         g_listen_sock = INVALID_SOCKET;
     }
-    /* 等待正在执行的工作线程退出，避免 logger_close 释放锁时线程仍在写日志 */
-    for (i = 0; i < 20 && g_active_workers > 0; ++i) Sleep(100);
-
-    logger_close();
-    net_cleanup();
+    pool_shutdown();
+    log_close();
+    WSACleanup();
     return 0;
 }

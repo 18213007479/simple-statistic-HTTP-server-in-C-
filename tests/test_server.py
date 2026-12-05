@@ -196,6 +196,8 @@ def t_traversal():
         ("/sub%2f..%2f..%2fetc/passwd", "编码斜杠绕过"),
         ("/note.txt.", "段尾点绕过"),
         ("/note.txt%20", "段尾空格绕过"),
+        ("/CON", "Windows 保留设备名 CON"),
+        ("/NUL.txt", "Windows 保留设备名 NUL.txt"),
     ]
     bad = []
     for path, desc in samples:
