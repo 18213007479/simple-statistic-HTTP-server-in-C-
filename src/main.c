@@ -14,9 +14,9 @@
 #define POOL_THREADS      16      /* 常驻工作线程数 */
 #define QUEUE_CAP         256     /* 连接等待队列容量 */
 
-static FileServerConfig g_cfg;
-static volatile int     g_running     = 1;
-static SOCKET           g_listen_sock = INVALID_SOCKET;
+FileServerConfig g_cfg;
+volatile int     g_running     = 1;
+SOCKET           g_listen_sock = INVALID_SOCKET;
 
 /* ---------------------------------------------------------------------------
  * 一、基础网络收发与时间格式化（供 http.c / files.c 共同调用）
@@ -61,7 +61,7 @@ void time_http(char *buf, size_t n)
 /* ---------------------------------------------------------------------------
  * 二、TCP 监听与连接超时
  * --------------------------------------------------------------------------- */
-static SOCKET create_listen_socket(unsigned short port, int backlog)
+SOCKET create_listen_socket(unsigned short port, int backlog)
 {
     SOCKET             srv;
     struct sockaddr_in addr;
@@ -94,7 +94,7 @@ static SOCKET create_listen_socket(unsigned short port, int backlog)
     return srv;
 }
 
-static void set_socket_timeout(SOCKET s, int seconds)
+void set_socket_timeout(SOCKET s, int seconds)
 {
     DWORD ms = (DWORD)seconds * 1000;
     (void)setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&ms, sizeof(ms));
@@ -104,7 +104,7 @@ static void set_socket_timeout(SOCKET s, int seconds)
 /* ---------------------------------------------------------------------------
  * 三、单连接 HTTP 请求处理流程
  * --------------------------------------------------------------------------- */
-static int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
+int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
 {
     char  full[2048], mime[128];
     int   head_only = strcmp(req->method, "HEAD") == 0;
@@ -201,7 +201,7 @@ static int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
     return 200;
 }
 
-static size_t find_eoh(const char *buf, size_t used)
+size_t find_eoh(const char *buf, size_t used)
 {
     size_t i;
     if (used < 4) return 0;
@@ -212,7 +212,7 @@ static size_t find_eoh(const char *buf, size_t used)
     return 0;
 }
 
-static size_t recv_http_header(SOCKET s, char *buf, size_t cap, size_t *out_used)
+size_t recv_http_header(SOCKET s, char *buf, size_t cap, size_t *out_used)
 {
     size_t used = 0;
     while (used < cap - 1) {
@@ -228,7 +228,7 @@ static size_t recv_http_header(SOCKET s, char *buf, size_t cap, size_t *out_used
     return 0;
 }
 
-static void handle_connection(const Conn *c)
+void handle_connection(const Conn *c)
 {
     char   buf[HTTP_MAX_RAW + 1];
     size_t used = 0, eoh;
@@ -261,15 +261,15 @@ static void handle_connection(const Conn *c)
 /* ---------------------------------------------------------------------------
  * 四、固定线程池（16 常驻线程 + 环形队列 + 信号量 + 临界区）
  * --------------------------------------------------------------------------- */
-static Conn             g_queue[QUEUE_CAP];
-static int              g_q_head  = 0;
-static int              g_q_tail  = 0;
-static int              g_q_count = 0;
-static CRITICAL_SECTION g_q_lock;
-static HANDLE           g_q_sem   = NULL;
-static HANDLE           g_workers[POOL_THREADS];
+Conn             g_queue[QUEUE_CAP];
+int              g_q_head  = 0;
+int              g_q_tail  = 0;
+int              g_q_count = 0;
+CRITICAL_SECTION g_q_lock;
+HANDLE           g_q_sem   = NULL;
+HANDLE           g_workers[POOL_THREADS];
 
-static int pool_push(Conn conn)
+int pool_push(Conn conn)
 {
     EnterCriticalSection(&g_q_lock);
     if (g_q_count >= QUEUE_CAP) {
@@ -285,7 +285,7 @@ static int pool_push(Conn conn)
     return 0;
 }
 
-static int pool_pop(Conn *out)
+int pool_pop(Conn *out)
 {
     for (;;) {
         WaitForSingleObject(g_q_sem, INFINITE);  /* 没任务时原地休眠，不占 CPU */
@@ -302,7 +302,7 @@ static int pool_pop(Conn *out)
     }
 }
 
-static unsigned __stdcall pool_worker(void *arg)
+unsigned __stdcall pool_worker(void *arg)
 {
     Conn c;
     (void)arg;
@@ -312,7 +312,7 @@ static unsigned __stdcall pool_worker(void *arg)
     return 0;
 }
 
-static int pool_init(void)
+int pool_init(void)
 {
     int i;
     InitializeCriticalSection(&g_q_lock);
@@ -338,7 +338,7 @@ static int pool_init(void)
     return 0;
 }
 
-static void pool_shutdown(void)
+void pool_shutdown(void)
 {
     int i;
     ReleaseSemaphore(g_q_sem, POOL_THREADS, NULL);
@@ -351,7 +351,7 @@ static void pool_shutdown(void)
 /* ---------------------------------------------------------------------------
  * 五、Ctrl+C 退出与主入口
  * --------------------------------------------------------------------------- */
-static BOOL WINAPI console_handler(DWORD type)
+BOOL WINAPI console_handler(DWORD type)
 {
     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
         g_running = 0;
@@ -364,7 +364,7 @@ static BOOL WINAPI console_handler(DWORD type)
     return FALSE;
 }
 
-static void usage(const char *prog)
+void usage(const char *prog)
 {
     printf("用法: %s [选项]\n"
            "  -c <文件>   配置文件（默认 server.conf，命令行参数会覆盖配置项）\n"
@@ -375,7 +375,7 @@ static void usage(const char *prog)
 }
 
 /* 去掉字符串首尾空白与换行（配置文件解析辅助） */
-static char *trim_spaces(char *s)
+char *trim_spaces(char *s)
 {
     size_t len;
     while (*s == ' ' || *s == '\t' || *s == '\r' || *s == '\n') s++;
@@ -388,7 +388,7 @@ static char *trim_spaces(char *s)
 }
 
 /* 扩展项 3：加载 key = value 格式配置文件；成功返回 0，打开失败返回 -1 */
-static int load_config_file(const char *path, int *port,
+int load_config_file(const char *path, int *port,
                             char *root, size_t rootsz,
                             char *index_file, size_t idxsz,
                             char *log_path, size_t logsz)

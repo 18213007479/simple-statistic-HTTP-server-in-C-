@@ -22,7 +22,7 @@ typedef struct {
 /* ---------------------------------------------------------------------------
  * 一、路径规范化与根目录初始化
  * --------------------------------------------------------------------------- */
-static int canonicalize(const char *in, char *out, size_t outsz)
+int canonicalize(const char *in, char *out, size_t outsz)
 {
     size_t len;
     if (_fullpath(out, in, outsz) == NULL) return -1;
@@ -47,9 +47,9 @@ int files_init_root(const char *root_in, FileServerConfig *cfg)
  * 二、三层路径安全防御（L1 / L2 / L3）
  * --------------------------------------------------------------------------- */
 /* 拦截 Windows 保留设备名（如 CON、NUL、AUX、COM1、LPT1 及 NUL.txt），防止 fopen 挂死 */
-static int is_win_reserved_name(const char *seg, size_t len)
+int is_win_reserved_name(const char *seg, size_t len)
 {
-    static const char *const k_res[] = {
+    const char *const k_res[] = {
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
@@ -68,7 +68,7 @@ static int is_win_reserved_name(const char *seg, size_t len)
 }
 
 /* L1：解码后按 '/' 分段校验；返回 0 安全，-1 拒绝 */
-static int check_path_segments(const char *p)
+int check_path_segments(const char *p)
 {
     size_t i = 0;
 
@@ -101,7 +101,7 @@ static int check_path_segments(const char *p)
 }
 
 /* L2：从 root 起逐段拼接，忽略 "." */
-static int join_under_root(const char *root, const char *url_path,
+int join_under_root(const char *root, const char *url_path,
                            char *full, size_t fullsz)
 {
     size_t used = strlen(root), i = 0;
@@ -136,7 +136,7 @@ static int join_under_root(const char *root, const char *url_path,
 }
 
 /* L3：_fullpath 规范化 + 大小写无关前缀与目录边界校验 */
-static int is_inside_root(const char *root, const char *candidate)
+int is_inside_root(const char *root, const char *candidate)
 {
     char   absroot[2048], absfull[2048];
     size_t rl;
@@ -194,7 +194,7 @@ int files_resolve(const FileServerConfig *cfg, const char *url_path,
 /* ---------------------------------------------------------------------------
  * 三、目录浏览 HTML 生成
  * --------------------------------------------------------------------------- */
-static void fmt_mtime(time_t t, char *buf, size_t n)
+void fmt_mtime(time_t t, char *buf, size_t n)
 {
     struct tm tmv;
     if (localtime_s(&tmv, &t) != 0) { snprintf(buf, n, "-"); return; }
@@ -202,7 +202,7 @@ static void fmt_mtime(time_t t, char *buf, size_t n)
 }
 
 /* 简单选择排序：目录排在文件前，同类按名称升序 */
-static void sort_entries(DirEnt *ents, int n)
+void sort_entries(DirEnt *ents, int n)
 {
     int i, j;
     for (i = 0; i < n - 1; ++i) {
@@ -222,7 +222,7 @@ static void sort_entries(DirEnt *ents, int n)
     }
 }
 
-static int scan_dir(const char *full, DirEnt *ents, int cap)
+int scan_dir(const char *full, DirEnt *ents, int cap)
 {
     struct _finddata_t f;
     intptr_t           h;
@@ -259,7 +259,7 @@ static int scan_dir(const char *full, DirEnt *ents, int cap)
     return n;
 }
 
-static void append_text(char *dst, size_t cap, size_t *used, const char *src)
+void append_text(char *dst, size_t cap, size_t *used, const char *src)
 {
     size_t len = strlen(src);
     if (*used + 1 >= cap) return;
@@ -363,9 +363,9 @@ char *files_render_dir(const char *url_path, const char *full)
 /* ---------------------------------------------------------------------------
  * 四、访问日志（多线程临界区加锁 + 立即刷盘）
  * --------------------------------------------------------------------------- */
-static FILE            *g_log   = NULL;
-static CRITICAL_SECTION g_log_lock;
-static int              g_log_ready = 0;
+FILE            *g_log   = NULL;
+CRITICAL_SECTION g_log_lock;
+int              g_log_ready = 0;
 
 int log_init(const char *path)
 {
@@ -420,11 +420,11 @@ typedef struct {
     long count;
 } StatEntry;
 
-static long             g_total_requests = 0;
-static StatEntry        g_stats[MAX_STAT_PATHS];
-static int              g_stat_count     = 0;
-static CRITICAL_SECTION g_stat_lock;
-static int              g_stat_ready     = 0;
+long             g_total_requests = 0;
+StatEntry        g_stats[MAX_STAT_PATHS];
+int              g_stat_count     = 0;
+CRITICAL_SECTION g_stat_lock;
+int              g_stat_ready     = 0;
 
 void stats_init(void)
 {
@@ -465,7 +465,7 @@ void stats_record(const char *path)
 }
 
 /* 简单选择排序：按访问次数降序，次数相同按路径升序 */
-static void sort_stats(StatEntry *arr, int n)
+void sort_stats(StatEntry *arr, int n)
 {
     int i, j;
     for (i = 0; i < n - 1; ++i) {

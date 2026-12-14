@@ -32,9 +32,9 @@
 |---|---|---|
 | 9–11 | 包含 `net.h`、`http.h`、`files.h`，把三个模块串起来 | 【已学】 |
 | 13–15 | 三个核心配置宏：`CONN_TIMEOUT_SEC = 10`（10 秒收发超时）、`POOL_THREADS = 16`（16 个常驻工作线程）、`QUEUE_CAP = 256`（环形队列最多暂存 256 个连接） | 【已学】 |
-| 17 | `static FileServerConfig g_cfg;`：全局配置（存规范化后的网站根目录和默认首页） | 【已学】 |
-| 18 | `static volatile int g_running = 1;`：**易错点！** `volatile` 告诉编译器“该变量会被 Ctrl+C 回调异步修改，每次循环都必须从内存重新读，不能优化成死循环” | 【新】 |
-| 19 | `static SOCKET g_listen_sock = INVALID_SOCKET;`：保存监听套接字，方便 Ctrl+C 回调里关闭它以唤醒阻塞的 `accept()` | 【新】 |
+| 17 | `FileServerConfig g_cfg;`：全局配置（存规范化后的网站根目录和默认首页） | 【已学】 |
+| 18 | `volatile int g_running = 1;`：**易错点！** `volatile` 告诉编译器“该变量会被 Ctrl+C 回调异步修改，每次循环都必须从内存重新读，不能优化成死循环” | 【新】 |
+| 19 | `SOCKET g_listen_sock = INVALID_SOCKET;`：保存监听套接字，方便 Ctrl+C 回调里关闭它以唤醒阻塞的 `accept()` | 【新】 |
 
 ---
 

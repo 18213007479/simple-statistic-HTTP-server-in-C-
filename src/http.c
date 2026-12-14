@@ -8,7 +8,7 @@
 /* ---------------------------------------------------------------------------
  * 一、URL 解码 / 编码 与 HTML 转义
  * --------------------------------------------------------------------------- */
-static int hex_val(char c)
+int hex_val(char c)
 {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -44,7 +44,7 @@ int url_decode(const char *src, char *dst, size_t dstsz)
 
 void url_encode(const char *in, char *out, size_t outsz)
 {
-    static const char hex[] = "0123456789ABCDEF";
+    const char hex[] = "0123456789ABCDEF";
     size_t o = 0;
 
     for (; *in != '\0' && o + 4 < outsz; ++in) {
@@ -79,7 +79,7 @@ void html_escape(const char *in, char *out, size_t outsz)
 /* ---------------------------------------------------------------------------
  * 二、HTTP 请求解析（请求行 + 请求头 + 拆 ?query + URL 解码）
  * --------------------------------------------------------------------------- */
-static int parse_request_line(char *line, HttpRequest *r)
+int parse_request_line(char *line, HttpRequest *r)
 {
     char  *sp1, *sp2, *method, *target, *ver;
     size_t i, n;
@@ -113,7 +113,7 @@ static int parse_request_line(char *line, HttpRequest *r)
     return 0;
 }
 
-static int parse_header_line(char *line, HttpRequest *r)
+int parse_header_line(char *line, HttpRequest *r)
 {
     char  *colon = strchr(line, ':');
     char  *name, *val;
@@ -149,7 +149,7 @@ static int parse_header_line(char *line, HttpRequest *r)
     return 0;
 }
 
-static int split_target_query(HttpRequest *r)
+int split_target_query(HttpRequest *r)
 {
     char *q = strchr(r->target, '?');
     char  rawpath[HTTP_MAX_TARGET];
@@ -210,7 +210,7 @@ int http_parse(const char *raw, size_t len, HttpRequest *r)
  * --------------------------------------------------------------------------- */
 typedef struct { const char *ext; const char *mime; } MimeEnt;
 
-static const MimeEnt g_mime[] = {
+const MimeEnt g_mime[] = {
     { ".html", "text/html; charset=utf-8"              },
     { ".htm",  "text/html; charset=utf-8"              },
     { ".css",  "text/css; charset=utf-8"               },
