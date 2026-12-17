@@ -555,3 +555,187 @@ char *stats_render_html(void)
     free(snap);
     return html;
 }
+
+/* ---------------------------------------------------------------------------
+ * 六、在线留言板 /guestbook（扩展项 2：POST 表单提交与持久化展示）
+ * --------------------------------------------------------------------------- */
+#define MAX_GUEST_ITEMS 100
+
+typedef struct {
+    char time_str[32];
+    char name[64];
+    char msg[512];
+} GuestEntry;
+
+char             g_gb_path[1024] = "guestbook.txt";
+CRITICAL_SECTION g_gb_lock;
+int              g_gb_ready      = 0;
+
+/* 清洗字段中的换行与制表符，保证文本文件每条留言严格占一行 */
+void clean_gb_field(const char *in, char *out, size_t outsz)
+{
+    size_t i, o = 0;
+    if (!in || !out || outsz == 0) return;
+
+    while (*in == ' ' || *in == '\t' || *in == '\r' || *in == '\n') ++in;
+    for (i = 0; in[i] != '\0' && o + 1 < outsz; ++i) {
+        char c = in[i];
+        if (c == '\r' || c == '\n' || c == '\t') c = ' ';
+        out[o++] = c;
+    }
+    while (o > 0 && out[o - 1] == ' ') --o;
+    out[o] = '\0';
+}
+
+int guestbook_init(const char *path)
+{
+    if (path && path[0] != '\0')
+        snprintf(g_gb_path, sizeof(g_gb_path), "%s", path);
+    InitializeCriticalSection(&g_gb_lock);
+    g_gb_ready = 1;
+    return 0;
+}
+
+void guestbook_close(void)
+{
+    if (!g_gb_ready) return;
+    g_gb_ready = 0;
+    DeleteCriticalSection(&g_gb_lock);
+}
+
+int guestbook_add(const char *name, const char *msg)
+{
+    char  clean_name[64];
+    char  clean_msg[512];
+    char  now[32];
+    FILE *fp;
+
+    if (!g_gb_ready) return -1;
+    clean_gb_field(name ? name : "", clean_name, sizeof(clean_name));
+    clean_gb_field(msg ? msg : "", clean_msg, sizeof(clean_msg));
+
+    if (clean_msg[0] == '\0') return -1;
+    if (clean_name[0] == '\0') snprintf(clean_name, sizeof(clean_name), "匿名访客");
+    time_now(now, sizeof(now));
+
+    EnterCriticalSection(&g_gb_lock);
+    fp = fopen(g_gb_path, "a");
+    if (fp) {
+        fprintf(fp, "%s\t%s\t%s\n", now, clean_name, clean_msg);
+        fflush(fp);
+        fclose(fp);
+    }
+    LeaveCriticalSection(&g_gb_lock);
+    return fp ? 0 : -1;
+}
+
+char *guestbook_render_html(void)
+{
+    GuestEntry *items = NULL;
+    int         count = 0, i;
+    size_t      cap = 32768, used = 0;
+    char       *html;
+    char        row[2048];
+
+    items = (GuestEntry *)malloc((size_t)MAX_GUEST_ITEMS * sizeof(GuestEntry));
+    if (!items) return NULL;
+
+    if (g_gb_ready) {
+        FILE *fp;
+        EnterCriticalSection(&g_gb_lock);
+        fp = fopen(g_gb_path, "r");
+        if (fp) {
+            char line[1024];
+            while (fgets(line, sizeof(line), fp) != NULL) {
+                char *t1, *t2, *nl;
+                nl = strchr(line, '\n');
+                if (nl) *nl = '\0';
+                nl = strchr(line, '\r');
+                if (nl) *nl = '\0';
+
+                t1 = strchr(line, '\t');
+                if (!t1) continue;
+                *t1 = '\0';
+                t2 = strchr(t1 + 1, '\t');
+                if (!t2) continue;
+                *t2 = '\0';
+
+                if (count < MAX_GUEST_ITEMS) {
+                    snprintf(items[count].time_str, sizeof(items[count].time_str), "%.31s", line);
+                    snprintf(items[count].name, sizeof(items[count].name), "%.63s", t1 + 1);
+                    snprintf(items[count].msg, sizeof(items[count].msg), "%.511s", t2 + 1);
+                    count++;
+                } else {
+                    memmove(items, items + 1, (size_t)(MAX_GUEST_ITEMS - 1) * sizeof(GuestEntry));
+                    snprintf(items[MAX_GUEST_ITEMS - 1].time_str,
+                             sizeof(items[MAX_GUEST_ITEMS - 1].time_str), "%.31s", line);
+                    snprintf(items[MAX_GUEST_ITEMS - 1].name,
+                             sizeof(items[MAX_GUEST_ITEMS - 1].name), "%.63s", t1 + 1);
+                    snprintf(items[MAX_GUEST_ITEMS - 1].msg,
+                             sizeof(items[MAX_GUEST_ITEMS - 1].msg), "%.511s", t2 + 1);
+                }
+            }
+            fclose(fp);
+        }
+        LeaveCriticalSection(&g_gb_lock);
+    }
+
+    html = (char *)malloc(cap);
+    if (!html) { free(items); return NULL; }
+    html[0] = '\0';
+
+    snprintf(row, sizeof(row),
+        "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+        "<title>在线留言板 · MiniHttpd</title><style>"
+        "body{font-family:Consolas,'Microsoft YaHei',monospace;background:#f6f8fa;"
+        "color:#24292f;max-width:860px;margin:40px auto;padding:0 20px}"
+        ".card{background:#fff;border:1px solid #d0d7de;border-radius:10px;padding:24px;margin-bottom:20px}"
+        "h1{margin:0 0 8px;font-size:24px}h2{margin:0 0 12px;font-size:18px}"
+        "label{display:block;font-size:13px;color:#57606a;margin:10px 0 4px}"
+        "input,textarea{width:100%%;box-sizing:border-box;padding:8px 10px;border:1px solid #d0d7de;"
+        "border-radius:6px;font-family:inherit;font-size:14px}"
+        "button{margin-top:12px;padding:8px 20px;background:#0969da;color:#fff;border:0;"
+        "border-radius:6px;font-size:14px;cursor:pointer}button:hover{background:#0550ae}"
+        ".item{padding:12px 0;border-bottom:1px solid #eaeef2}"
+        ".meta{font-size:12px;color:#57606a;margin-bottom:4px}"
+        ".meta b{color:#24292f;font-size:14px}.content{font-size:14px;word-break:break-all}"
+        "a{color:#0969da;text-decoration:none}a:hover{text-decoration:underline}"
+        "small{color:#8c959f}</style></head><body>"
+        "<div class=\"card\"><h1>在线留言板（POST /guestbook）</h1>"
+        "<form method=\"POST\" action=\"/guestbook\">"
+        "<label for=\"name\">昵称（选填，留空默认匿名访客）</label>"
+        "<input id=\"name\" name=\"name\" maxlength=\"40\" placeholder=\"例如：701 同学\">"
+        "<label for=\"message\">留言内容（必填）</label>"
+        "<textarea id=\"message\" name=\"message\" rows=\"3\" maxlength=\"300\" required "
+        "placeholder=\"输入一句话测试 POST 表单提交与 HTML 转义...\"></textarea>"
+        "<button type=\"submit\">提交留言</button></form></div>"
+        "<div class=\"card\"><h2>最新留言（共 %d 条）</h2>",
+        count);
+    append_text(html, cap, &used, row);
+
+    if (count == 0) {
+        append_text(html, cap, &used, "<p style=\"color:#57606a\">暂无留言，欢迎抢占沙发！</p>");
+    } else {
+        for (i = count - 1; i >= 0; --i) {
+            char t_esc[64], n_esc[256], m_esc[1536];
+            html_escape(items[i].time_str, t_esc, sizeof(t_esc));
+            html_escape(items[i].name, n_esc, sizeof(n_esc));
+            html_escape(items[i].msg, m_esc, sizeof(m_esc));
+            snprintf(row, sizeof(row),
+                "<div class=\"item\"><div class=\"meta\"><b>%s</b> · %s</div>"
+                "<div class=\"content\">%s</div></div>",
+                n_esc, t_esc, m_esc);
+            append_text(html, cap, &used, row);
+        }
+    }
+
+    snprintf(row, sizeof(row),
+        "<p style=\"margin-top:20px\"><a href=\"/\">← 返回首页</a> &nbsp;|&nbsp; "
+        "<a href=\"/stats\">查看访问统计 →</a></p>"
+        "<small>MiniHttpd/2.0 · 扩展功能 POST 表单留言板（所有输入均经 html_escape 转义）</small>"
+        "</div></body></html>\n");
+    append_text(html, cap, &used, row);
+
+    free(items);
+    return html;
+}

@@ -44,4 +44,10 @@ void  stats_close(void);
 void  stats_record(const char *path);
 char *stats_render_html(void);
 
+/* 在线留言板（扩展项 2：POST /guestbook 表单提交与展示） */
+int   guestbook_init(const char *path);
+void  guestbook_close(void);
+int   guestbook_add(const char *name, const char *msg);
+char *guestbook_render_html(void);
+
 #endif /* FILES_H */

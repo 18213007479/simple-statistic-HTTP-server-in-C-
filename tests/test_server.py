@@ -159,7 +159,8 @@ def t_dir():
           code == 200 and b"page.html" in body, "code=%d" % code)
 
     _, _, home, _ = get("/")
-    check("(3) 首页包含可用 /stats 统计入口", b"/stats" in home, "已接入 /stats")
+    check("(3) 首页包含可用 /stats 与 /guestbook 入口",
+          b"/stats" in home and b"/guestbook" in home, "已接入 /stats 与 /guestbook")
 
 
 def t_errors():
@@ -233,6 +234,43 @@ def t_concurrency():
     cost = time.time() - t0
     check("(7) 100 并发请求全部成功", ok[0] == n,
           "%d/%d 成功，耗时 %.2fs" % (ok[0], n, cost))
+
+
+def t_guestbook():
+    from urllib.parse import urlencode
+    code, h, body, _ = get("/guestbook")
+    text = body.decode("utf-8", errors="replace")
+    check("(扩展2) GET /guestbook 返回 200 且含留言表单",
+          code == 200 and h.get("content-type", "").startswith("text/html")
+          and 'method="POST"' in text and 'action="/guestbook"' in text,
+          "code=%d %d 字节" % (code, len(body)))
+
+    form = urlencode({"name": "701测试", "message": "Hello <script>alert(1)</script> 留言"}).encode("utf-8")
+    req = (b"POST /guestbook HTTP/1.1\r\n"
+           b"Host: 127.0.0.1:%d\r\n"
+           b"Content-Type: application/x-www-form-urlencoded\r\n"
+           b"Content-Length: %d\r\n"
+           b"Connection: close\r\n\r\n" % (PORT, len(form))) + form
+    code2, h2, _, _ = raw_request(req)
+    check("(扩展2) POST /guestbook 提交成功返回 303 重定向",
+          code2 == 303 and h2.get("location") == "/guestbook",
+          "code=%d location=%s" % (code2, h2.get("location", "")))
+
+    code3, _, body3, _ = get("/guestbook")
+    text3 = body3.decode("utf-8", errors="replace")
+    check("(扩展2) 留言已持久化且 <script> 已被转义",
+          code3 == 200 and "701测试" in text3
+          and "&lt;script&gt;alert(1)&lt;/script&gt;" in text3
+          and "<script>alert(1)</script>" not in text3,
+          "code=%d" % code3)
+
+    empty_form = b"name=Tom&message=+++"
+    req_bad = (b"POST /guestbook HTTP/1.1\r\n"
+               b"Host: 127.0.0.1:%d\r\n"
+               b"Content-Length: %d\r\n"
+               b"Connection: close\r\n\r\n" % (PORT, len(empty_form))) + empty_form
+    code4, _, _, _ = raw_request(req_bad)
+    check("(扩展2) 空留言 POST 返回 400", code4 == 400, "code=%d" % code4)
 
 
 def t_stats():
@@ -333,8 +371,11 @@ def main():
     log = os.path.join(REPO, "access.log")
     if os.path.exists(log):
         os.remove(log)          # 从干净状态开始，便于核对行数
+    gb = os.path.join(REPO, "guestbook.txt")
+    if os.path.exists(gb):
+        os.remove(gb)           # 清理上次测试留言
 
-    print("=== 第8题 基本要求 8 条 · 自动验收（端口 %d）===" % PORT)
+    print("=== 第8题 基本要求 8 条 + 扩展 3 项 · 自动验收（端口 %d）===" % PORT)
     proc = start()
     try:
         t_basic()
@@ -344,10 +385,13 @@ def main():
         t_errors()
         t_traversal()
         t_concurrency()
+        t_guestbook()
         t_stats()
     finally:
         time.sleep(0.3)
         stop(proc)
+        if os.path.exists(gb):
+            os.remove(gb)
     t_log()                     # 服务器停了再读日志，避免读到写一半的行
     t_config()                  # 单独启停验证配置文件与命令行覆盖
 

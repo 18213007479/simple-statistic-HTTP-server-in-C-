@@ -6,6 +6,7 @@
 # 运行时生成
 access.log
 tests/access.log
+guestbook.txt
 
 # 编辑器 / 系统
 .vscode/

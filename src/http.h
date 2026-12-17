@@ -10,9 +10,10 @@
 #define HTTP_MAX_TARGET  2048
 #define HTTP_MAX_QUERY   1024
 #define HTTP_MAX_RAW     (16 * 1024)
+#define HTTP_MAX_BODY    4096
 
 typedef struct {
-    char method[16];                 /* "GET" / "HEAD" */
+    char method[16];                 /* "GET" / "HEAD" / "POST" */
     char target[HTTP_MAX_TARGET];    /* 原始请求目标（含 ?query），日志用原文 */
     char version[16];                /* "HTTP/1.1" / "HTTP/1.0" */
     char path[HTTP_MAX_TARGET];      /* 去 ?query 且已 URL 解码的路径 */
@@ -26,9 +27,10 @@ typedef struct {
 /* 解析完整请求头（必须以 \r\n\r\n 结尾）。成功返回 0，畸形返回 -1。 */
 int         http_parse(const char *raw, size_t len, HttpRequest *r);
 
-/* URL 编解码、HTML 转义与 MIME 查表 */
+/* URL 编解码、表单字段解析、HTML 转义与 MIME 查表 */
 int         url_decode(const char *src, char *dst, size_t dstsz);
 void        url_encode(const char *in, char *out, size_t outsz);
+int         form_get_field(const char *body, const char *key, char *out, size_t outsz);
 void        html_escape(const char *in, char *out, size_t outsz);
 const char *mime_of(const char *path);
 

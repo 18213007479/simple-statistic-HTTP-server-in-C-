@@ -104,7 +104,7 @@ void set_socket_timeout(SOCKET s, int seconds)
 /* ---------------------------------------------------------------------------
  * 三、单连接 HTTP 请求处理流程
  * --------------------------------------------------------------------------- */
-int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
+int handle_request(const Conn *c, const HttpRequest *req, const char *body, long *bytes)
 {
     char  full[2048], mime[128];
     int   head_only = strcmp(req->method, "HEAD") == 0;
@@ -114,15 +114,53 @@ int handle_request(const Conn *c, const HttpRequest *req, long *bytes)
 
     *bytes = 0;
 
+    /* 扩展项 2：POST /guestbook 表单提交留言 */
+    if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/guestbook") == 0) {
+        char name[64], msg[512];
+        name[0] = '\0';
+        msg[0]  = '\0';
+        stats_record(req->path);
+        (void)form_get_field(body, "name", name, sizeof(name));
+        if (form_get_field(body, "message", msg, sizeof(msg)) != 0 ||
+            guestbook_add(name, msg) != 0) {
+            n = http_send_error(c->sock, 400, "Bad Request",
+                                "留言内容不能为空或表单编码非法", 0, NULL);
+            if (n > 0) *bytes = (long)n;
+            return 400;
+        }
+        http_send_head(c->sock, 303, "See Other", "text/html; charset=utf-8",
+                       0, "Location: /guestbook\r\n");
+        return 303;
+    }
+
     if (strcmp(req->method, "GET") != 0 && !head_only) {
         n = http_send_error(c->sock, 405, "Method Not Allowed",
-                            "本服务器仅支持 GET 与 HEAD 方法", head_only,
+                            "该路径仅支持 GET 与 HEAD 方法（POST 仅用于 /guestbook）", head_only,
                             "Allow: GET, HEAD\r\n");
         if (n > 0) *bytes = (long)n;
         return 405;
     }
 
     stats_record(req->path);
+
+    /* 扩展项 2：在线留言板页面 GET/HEAD /guestbook */
+    if (strcmp(req->path, "/guestbook") == 0) {
+        char *html = guestbook_render_html();
+        if (!html) {
+            n = http_send_error(c->sock, 500, "Internal Server Error",
+                                "留言板页面生成失败", head_only, NULL);
+            if (n > 0) *bytes = (long)n;
+            return 500;
+        }
+        len = (long)strlen(html);
+        if (http_send_head(c->sock, 200, "OK", "text/html; charset=utf-8",
+                           len, NULL) == 0 &&
+            http_send_body(c->sock, html, (size_t)len, head_only) == 0) {
+            *bytes = head_only ? 0 : len;
+        }
+        free(html);
+        return 200;
+    }
 
     /* 扩展项 4：访问统计页 /stats */
     if (strcmp(req->path, "/stats") == 0) {
@@ -228,9 +266,32 @@ size_t recv_http_header(SOCKET s, char *buf, size_t cap, size_t *out_used)
     return 0;
 }
 
+int recv_http_body(SOCKET s, const char *initial, size_t initial_len,
+                   long content_length, char *body_out, size_t cap)
+{
+    size_t want, got;
+
+    if (content_length < 0 || content_length > HTTP_MAX_BODY ||
+        (size_t)content_length >= cap) {
+        return -1;
+    }
+    want = (size_t)content_length;
+    got  = (initial_len < want) ? initial_len : want;
+    if (got > 0) memcpy(body_out, initial, got);
+
+    while (got < want) {
+        int n = net_recv(s, body_out + got, want - got);
+        if (n <= 0) return -1;
+        got += (size_t)n;
+    }
+    body_out[want] = '\0';
+    return 0;
+}
+
 void handle_connection(const Conn *c)
 {
     char   buf[HTTP_MAX_RAW + 1];
+    char   body[HTTP_MAX_BODY + 1];
     size_t used = 0, eoh;
 
     set_socket_timeout(c->sock, CONN_TIMEOUT_SEC);
@@ -245,13 +306,19 @@ void handle_connection(const Conn *c)
     } else {
         HttpRequest req;
         long        bytes = 0;
-        buf[eoh] = '\0';
+        body[0] = '\0';
         if (http_parse(buf, eoh, &req) != 0) {
             int n = http_send_error(c->sock, 400, "Bad Request",
                                     "请求行或请求头格式非法", 0, NULL);
             log_access(c->ip, "-", "-", 400, n > 0 ? (long)n : 0);
+        } else if (strcmp(req.method, "POST") == 0 && req.content_length > 0 &&
+                   recv_http_body(c->sock, buf + eoh, used - eoh,
+                                  req.content_length, body, sizeof(body)) != 0) {
+            int n = http_send_error(c->sock, 400, "Bad Request",
+                                    "POST 请求体不完整或超过 4096 字节上限", 0, NULL);
+            log_access(c->ip, req.method, req.target, 400, n > 0 ? (long)n : 0);
         } else {
-            int status = handle_request(c, &req, &bytes);
+            int status = handle_request(c, &req, body, &bytes);
             log_access(c->ip, req.method, req.target, status, bytes);
         }
     }
@@ -487,14 +554,16 @@ int main(int argc, char **argv)
     }
     if (log_init(log_path) != 0) { WSACleanup(); return 1; }
     stats_init();
+    guestbook_init("guestbook.txt");
 
     srv = create_listen_socket((unsigned short)port, 128);
-    if (srv == INVALID_SOCKET) { stats_close(); log_close(); WSACleanup(); return 1; }
+    if (srv == INVALID_SOCKET) { guestbook_close(); stats_close(); log_close(); WSACleanup(); return 1; }
     g_listen_sock = srv;
 
     if (pool_init() != 0) {
         fprintf(stderr, "[pool] 线程池初始化失败\n");
         closesocket(srv);
+        guestbook_close();
         stats_close();
         log_close();
         WSACleanup();
@@ -510,6 +579,7 @@ int main(int argc, char **argv)
     printf("  默认首页   : %s\n", g_cfg.index_file);
     printf("  访问日志   : %s\n", log_path);
     printf("  统计页面   : http://127.0.0.1:%d/stats\n", port);
+    printf("  在线留言板 : http://127.0.0.1:%d/guestbook\n", port);
     printf("  并发模型   : 固定线程池（%d 线程 / 队列容量 %d）\n", POOL_THREADS, QUEUE_CAP);
     printf("  浏览器访问 : http://127.0.0.1:%d/\n", port);
     printf("  按 Ctrl+C 停止\n");
@@ -545,6 +615,7 @@ int main(int argc, char **argv)
         g_listen_sock = INVALID_SOCKET;
     }
     pool_shutdown();
+    guestbook_close();
     stats_close();
     log_close();
     WSACleanup();

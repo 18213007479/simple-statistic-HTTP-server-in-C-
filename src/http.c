@@ -60,6 +60,39 @@ void url_encode(const char *in, char *out, size_t outsz)
     out[o] = '\0';
 }
 
+/* 解析 application/x-www-form-urlencoded 表单（如 name=Tom&message=Hi+all） */
+int form_get_field(const char *body, const char *key, char *out, size_t outsz)
+{
+    size_t      klen;
+    const char *p;
+
+    if (!body || !key || !out || outsz == 0) return -1;
+    out[0] = '\0';
+    klen = strlen(key);
+    p = body;
+
+    while (*p != '\0') {
+        const char *amp = strchr(p, '&');
+        size_t      seg = amp ? (size_t)(amp - p) : strlen(p);
+
+        if (seg > klen && strncmp(p, key, klen) == 0 && p[klen] == '=') {
+            const char *val  = p + klen + 1;
+            size_t      vlen = seg - klen - 1;
+            char        tmp[HTTP_MAX_BODY + 1];
+            size_t      i;
+
+            if (vlen >= sizeof(tmp)) vlen = sizeof(tmp) - 1;
+            for (i = 0; i < vlen; ++i)
+                tmp[i] = (val[i] == '+') ? ' ' : val[i];
+            tmp[vlen] = '\0';
+            return url_decode(tmp, out, outsz);
+        }
+        if (!amp) break;
+        p = amp + 1;
+    }
+    return -1;
+}
+
 void html_escape(const char *in, char *out, size_t outsz)
 {
     size_t o = 0;
