@@ -9,7 +9,7 @@
  * 一、URL 解码 / 编码 与 HTML 转义
  * --------------------------------------------------------------------------- */
 int hex_val(char c)
-{
+{//把字符转成数值 %2E 这种转义码是十六进制，先得有个"翻译单个字符"的小工具
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
@@ -17,7 +17,7 @@ int hex_val(char c)
 }
 
 int url_decode(const char *src, char *dst, size_t dstsz)
-{
+{//把 %20→空格、%E4%...→字节还原；浏览器会把空格、中文编码后再发来，不解码就找不到文件
     size_t i = 0, o = 0;
 
     while (src[i] != '\0') {
@@ -45,7 +45,7 @@ int url_decode(const char *src, char *dst, size_t dstsz)
 }
 
 void url_encode(const char *in, char *out, size_t outsz)
-{
+{//把特殊字符变成 %XX（**URL 编码 **）
     const char hex[] = "0123456789ABCDEF";
     size_t o = 0;
 
@@ -63,6 +63,7 @@ void url_encode(const char *in, char *out, size_t outsz)
 }
 
 /* 解析 application/x-www-form-urlencoded 表单（如 name=Tom&message=Hi+all） */
+//留言板 POST 提交的数据就是这种格式，这是扩展项的支撑
 int form_get_field(const char *body, const char *key, char *out, size_t outsz)
 {
     size_t      klen;
@@ -96,7 +97,7 @@ int form_get_field(const char *body, const char *key, char *out, size_t outsz)
 }
 
 void html_escape(const char *in, char *out, size_t outsz)
-{
+{//把 <``>``&``" 变成 &lt; 等实体；防 XSS 注入：
     size_t o = 0;
     for (; *in != '\0' && o + 8 < outsz; ++in) {
         switch (*in) {
