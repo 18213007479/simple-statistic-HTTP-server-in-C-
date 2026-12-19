@@ -294,7 +294,11 @@ int http_send_head(SOCKET s, int code, const char *reason,
         "Server: MiniHttpd/2.0\r\n"
         "Date: %s\r\n"
         "Content-Type: %s\r\n"
-        "Content-Length: %ld\r\n"
+        "Content-Length: %ld\r\n"//nosniff 防 MIME 嗅探、X-Frame-Options 防点击劫持
+        "X-Content-Type-Options: nosniff\r\n"
+        "X-Frame-Options: DENY\r\n"
+        "Referrer-Policy: no-referrer\r\n"
+        "Cache-Control: no-store\r\n"
         "Connection: close\r\n"
         "%s"
         "\r\n",
