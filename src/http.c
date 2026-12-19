@@ -29,7 +29,9 @@ int url_decode(const char *src, char *dst, size_t dstsz)
             if (hi < 0 || lo < 0) return -1;
 
             val = hi * 16 + lo;
-            if (val == 0) return -1;        /* 拦 %00 空字节截断攻击 */
+            /* 拦截所有 C0 控制字符与 DEL：既防 %00 空字节截断，
+            也防 %0d%0a（CRLF）注入响应头与访问日志 */
+            if (val < 0x20 || val == 0x7f) return -1;
             if (o + 1 >= dstsz) return -1;
             dst[o++] = (char)val;
             i += 3;
